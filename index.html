@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E1116">
+<title>Mes horaires</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="view"></main>
+<nav class="tabs" aria-label="Sections">
+  <button data-tab="jour" class="on">Journée</button>
+  <button data-tab="mois">Mois</button>
+  <button data-tab="paie">Paie</button>
+  <button data-tab="reglages" aria-label="Réglages">Réglages</button>
+</nav>
+<input type="file" id="pdfInput" accept="application/pdf" multiple hidden>
+<input type="file" id="jsonInput" accept="application/json,.json" hidden>
+<input type="file" id="bgInput" accept="image/*" hidden>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
