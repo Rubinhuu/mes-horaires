@@ -344,7 +344,8 @@ function viewPaie() {
   const ym = curMonth(), [y, m] = ym.split('-').map(Number), payYm = shiftMonth(ym, 1);
   const days = monthDays(ym), fini = days.filter(done);
   const t = { nuitH: 0, repas: 0, sam: 0, dim: 0, travail: 0 };
-  for (const d of fini) { const p = payOf(d); for (const k in t) t[k] += p[k]; }
+  // Paie : toutes les journées importées du mois, faites ou à venir
+  for (const d of days) { const p = payOf(d); for (const k in t) t[k] += p[k]; }
   const base = num('base');
   const primes = [
     ['Heures de nuit', `${t.nuitH} h`, num('tNuit'), t.nuitH],
@@ -365,7 +366,7 @@ function viewPaie() {
   <div class="card lines">${primes.map((x) => `<div class="l"><span>${x.l} · ${x.q} × ${money(x.taux)}</span><span>${money(x.v)}</span></div>`).join('')}<div class="l tot"><span>Total primes</span><span>${money(totP)}</span></div></div>
   <div class="sec">DÉDUCTIONS</div>
   <div class="card lines">${ded.map((x) => `<div class="l"><span>${x.l} · ${x.pc} %</span><span>−${money(x.v)}</span></div>`).join('')}<div class="l tot"><span>Total déductions</span><span>−${money(totD)}</span></div></div>
-  <div class="help">Salaire de base ${money(base)} · LPP sur le salaire coordonné de ${money(coord)}. ${fini.length} journée(s) terminée(s) comptée(s)${aVenir ? `, ${aVenir} à venir` : ''}. Montants arrondis à 5 centimes.</div>`;
+  <div class="help">Salaire de base ${money(base)} · LPP sur le salaire coordonné de ${money(coord)}. ${days.length} journée(s) comptée(s)${aVenir ? `, dont ${aVenir} à venir` : ''}. La pénibilité n\u2019est pas dans la paie : elle va dans ton compteur. Montants arrondis à 5 centimes.</div>`;
 }
 
 function viewReglages() {
