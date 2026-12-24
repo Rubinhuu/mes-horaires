@@ -20,7 +20,7 @@ export async function initSync(getState, applyRemote, notify) {
   const app = initializeApp(FIREBASE_CONFIG);
   fb = { auth, fs, a: auth.getAuth(app), db: fs.getFirestore(app) };
   await auth.setPersistence(fb.a, auth.browserLocalPersistence);
-  auth.getRedirectResult(fb.a).catch(() => {});
+  auth.getRedirectResult(fb.a).then(keepToken).catch(() => {});
   auth.onAuthStateChanged(fb.a, async (u) => {
     user = u;
     onChange('auth');
@@ -31,16 +31,32 @@ export async function initSync(getState, applyRemote, notify) {
   });
 }
 
+// Jeton Google Agenda : donné par Google à la connexion, valable environ 1 heure
+const TOKEN_KEY = 'mesHoraires.calToken';
+function keepToken(result) {
+  const cred = result && fb.auth.GoogleAuthProvider.credentialFromResult(result);
+  if (cred?.accessToken) {
+    try { localStorage.setItem(TOKEN_KEY, JSON.stringify({ t: cred.accessToken, exp: Date.now() + 55 * 60000 })); } catch {}
+    onChange('token');
+  }
+}
+export function calToken() {
+  try { const v = JSON.parse(localStorage.getItem(TOKEN_KEY)); return v && v.exp > Date.now() ? v.t : null; } catch { return null; }
+}
+export function dropToken() { try { localStorage.removeItem(TOKEN_KEY); } catch {} }
+
 export async function signIn() {
   if (!fb) return;
   const p = new fb.auth.GoogleAuthProvider();
-  try { await fb.auth.signInWithPopup(fb.a, p); }
+  p.addScope('https://www.googleapis.com/auth/calendar.events');
+  if (user?.email) p.setCustomParameters({ login_hint: user.email });
+  try { keepToken(await fb.auth.signInWithPopup(fb.a, p)); }
   catch (e) {
     if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment'].includes(e.code)) await fb.auth.signInWithRedirect(fb.a, p);
     else throw e;
   }
 }
-export async function signOut() { if (fb) await fb.auth.signOut(fb.a); }
+export async function signOut() { dropToken(); if (fb) await fb.auth.signOut(fb.a); }
 
 const dayRef = (date) => fb.fs.doc(fb.db, 'users', user.uid, 'days', date);
 const metaRef = () => fb.fs.doc(fb.db, 'users', user.uid, 'meta', 'main');

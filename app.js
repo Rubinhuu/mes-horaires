@@ -1,7 +1,8 @@
 import { parseTimeCard, fmt } from './parser.js';
 import { LINE_COLORS } from './colors.js';
 import { RELEVES } from './releves.js';
-import { initSync, signIn, signOut, markDirty, syncConfigured, syncUser } from './sync.js';
+import { initSync, signIn, signOut, markDirty, syncConfigured, syncUser, calToken, dropToken } from './sync.js';
+import { pushDay } from './calendar.js';
 
 // ---------- Données ----------
 const KEY = 'mesHoraires.v1';
@@ -9,6 +10,7 @@ const BG_KEY = 'mesHoraires.bg';
 // Valeurs reprises du calculateur Salaire et de l'app Pénibilité
 const DEFAULT_SETTINGS = {
   base: 6295.40, tNuit: 6.00, tRepas: 16.10, tSam: 62.70, tDim: 62.70,
+  calOn: false,
   accSeuil: 23, accFixe: 387.25, accJour: 17.50, accDemi: 8.80, fidPct: '',
   avs: 5.3, ac: 1.1, mat: 0.032, laa: 0.563, lpp: 9.5, lppCoord: 51.2463,
   depots: [{ code: 'DE', debut: 14, fin: 12 }, { code: 'DJ', debut: '', fin: '' }, { code: 'DV', debut: '', fin: '' }],
@@ -21,8 +23,8 @@ let ui = { tab: 'jour', sel: null, month: null, open: {}, stops: {} };
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY)) || {};
-    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, acc: s.acc || {}, bex: s.bex || {}, usages: s.usages || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
-  } catch { return { days: {}, real: {}, excl: {}, acc: {}, bex: {}, usages: {}, upd: {}, settings: { ...DEFAULT_SETTINGS } }; }
+    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, acc: s.acc || {}, calPending: s.calPending || [], bex: s.bex || {}, usages: s.usages || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
+  } catch { return { days: {}, real: {}, excl: {}, acc: {}, calPending: [], bex: {}, usages: {}, upd: {}, settings: { ...DEFAULT_SETTINGS } }; }
 }
 function depotList() {
   const d = S.settings.depots;
@@ -48,6 +50,37 @@ function suggest(nom, seg) {
 }
 const known = (code) => !!relMap()[code] || !!depotOf(code);
 const depotOf = (code) => { const c = String(relMap()[code] || code || '').toUpperCase(); return depotList().find((d) => d.code.toUpperCase() === c) || null; };
+// ---------- Agenda ----------
+let calBusy = false;
+function queueCal(dates) {
+  if (!S.settings.calOn) return;
+  S.calPending = [...new Set([...(S.calPending || []), ...dates])].sort();
+  save(); flushCal();
+}
+async function flushCal() {
+  if (calBusy || !S.settings.calOn || !S.calPending.length) return;
+  const token = calToken();
+  if (!token) { render(); return; }
+  calBusy = true;
+  let n = 0;
+  try {
+    while (S.calPending.length) {
+      const date = S.calPending[0];
+      if (S.days[date]) n += await pushDay(token, S.days[date], rel);
+      S.calPending.shift(); save();
+    }
+    if (n) toast(`${n} événement(s) dans l\u2019agenda, sans rappel`);
+  } catch (e) {
+    console.error(e);
+    if (e.code === 'token') { dropToken(); toast('Reconnecte-toi pour l\u2019agenda'); }
+    else toast(e.message.includes('403') ? 'Agenda refusé : vérifie le réglage Google Cloud' : 'Agenda : ' + e.message);
+  }
+  calBusy = false; render();
+}
+function calBanner() {
+  if (!S.settings.calOn || !S.calPending.length) return '';
+  return `<div class="card"><div class="help">${S.calPending.length} journée(s) à envoyer à ton agenda.${calToken() ? ' Envoi en cours…' : ' Google demande de te reconnecter (l\u2019accès à l\u2019agenda dure environ 1 heure).'}</div>${calToken() ? '' : '<div class="acts" style="padding-top:0"><button class="btn accent" data-act="login">Se reconnecter</button></div>'}</div>`;
+}
 function touch(key) { S.upd[key] = Date.now(); markDirty(key, () => S); }
 let syncState = '';
 function save() {
@@ -242,6 +275,7 @@ function viewJour() {
   </div></section>
   <div class="daynav"><button class="btn ghost" data-act="prev" ${idx <= 0 ? 'disabled' : ''}>‹ Jour</button><button class="btn accent" data-act="import">+ Importer PDF</button><button class="btn ghost" data-act="next" ${idx >= dates.length - 1 ? 'disabled' : ''}>Jour ›</button></div>`;
 
+  html += calBanner();
   const unknown = [];
   day.pieces.forEach((p) => {
     if (!known(p.lieuDebut)) unknown.push([p.lieuDebut, p.segments[0]?.de || '', p.segments[0]]);
@@ -431,6 +465,10 @@ function viewReglages() {
   <div class="help">Sauvegarder crée un fichier avec tes journées, battements et réglages. Envoie-le de la tablette au téléphone, puis Restaurer.</div></div>
   <div class="sec">SAUVEGARDE EN LIGNE</div>
   <div class="card">${!syncConfigured() ? '<div class="help">Pas encore configurée.</div>' : syncUser() ? `<div class="help">Connecté avec ${esc(syncUser().email)}. ${syncState === 'error' ? '<b style="color:var(--accent)">Dernier envoi en échec, réessai à la prochaine modification.</b>' : 'Tes journées, battements et réglages sont copiés automatiquement.'}</div><div class="acts"><button class="btn ghost" data-act="logout">Se déconnecter</button></div>` : '<div class="help">Connecte-toi avec Google : tes données seront copiées en ligne et retrouvées sur n\u2019importe quel appareil, même après avoir effacé les données du navigateur.</div><div class="acts"><button class="btn accent" data-act="login">Se connecter avec Google</button></div>'}</div>
+  <div class="sec">AGENDA GOOGLE</div>
+  <div class="card"><div class="field"><label>Créer les événements à l\u2019import du PDF</label><button class="btn ${st.calOn ? 'accent' : 'ghost'}" data-act="calon" aria-pressed="${!!st.calOn}">${st.calOn ? 'Activé' : 'Désactivé'}</button></div>
+  <div class="help">Dans l\u2019agenda principal du compte connecté${syncUser() ? ` (<b>${esc(syncUser().email)}</b>)` : ''}. Une tranche = un événement « 19 - 35 », lieu « CL / DJ », sans aucun rappel. Une journée réimportée met ses événements à jour.</div>
+  ${st.calOn ? `<div class="acts"><button class="btn" data-act="calall">Envoyer les journées à venir</button>${calToken() ? '' : '<button class="btn ghost" data-act="login">Autoriser l\u2019agenda</button>'}</div>` : ''}${calBanner()}</div>
   <div class="sec">FOND DE L\u2019ÉCRAN JOURNÉE</div>
   <div class="card"><div class="acts"><button class="btn" data-act="bg">Choisir une image</button>${localStorage.getItem(BG_KEY) ? '<button class="btn ghost" data-act="bgdel">Retirer</button>' : ''}</div><div class="help">Par exemple le plan du réseau, affiché atténué derrière l\u2019heure.</div></div>
   <div class="sec">PÉNIBILITÉ</div>
@@ -467,18 +505,19 @@ async function readPdf(file) {
 }
 
 async function importPdfs(files) {
-  let added = 0, failed = 0, last = null;
+  let added = 0, failed = 0, last = null; const imported = [];
   for (const f of files) {
     try {
       const days = await readPdf(f);
       if (!days.length) failed++;
-      for (const d of days) { S.days[d.date] = d; touch(d.date); added++; last = d.date; }
+      for (const d of days) { S.days[d.date] = d; touch(d.date); added++; last = d.date; imported.push(d.date); }
     } catch (e) { console.error(e); failed++; }
   }
   save();
   if (last) { ui.sel = last; ui.month = last.slice(0, 7); ui.tab = 'jour'; }
   toast(added ? `${added} journée(s) importée(s)${failed ? `, ${failed} fichier(s) non lu(s)` : ''}` : 'Aucune journée trouvée dans ce PDF');
   render();
+  queueCal(imported);
 }
 
 // ---------- Événements ----------
@@ -494,6 +533,8 @@ document.addEventListener('click', (e) => {
   if (a === 'depadd') { depotList().push({ code: '', debut: '', fin: '' }); touch('_meta'); save(); render(); }
   if (a === 'depdel') { depotList().splice(Number(el.dataset.i), 1); touch('_meta'); save(); render(); }
   if (a === 'relpick') { relMap()[el.dataset.code] = el.dataset.v; touch('_meta'); save(); render(); toast(`${el.dataset.code} = ${el.dataset.v}`); }
+  if (a === 'calon') { S.settings.calOn = !S.settings.calOn; touch('_meta'); save(); render(); }
+  if (a === 'calall') queueCal(sortedDates().filter((d) => !done(S.days[d])));
   if (a === 'acc') {
     const date = el.dataset.date; S.acc[date] = S.acc[date] || {};
     S.acc[date][el.dataset.k] = !S.acc[date][el.dataset.k];
@@ -591,6 +632,7 @@ initSync(() => S, (inc) => {
 }, (st) => {
   if (st === 'synced' && syncState !== 'synced') toast('Sauvegarde en ligne à jour');
   if (st === 'error') toast('Sauvegarde en ligne impossible pour le moment');
+  if (st === 'token') flushCal();
   syncState = st;
   if (ui.tab === 'reglages') render();
 }).catch((e) => console.error(e));
