@@ -1,5 +1,6 @@
 import { parseTimeCard, fmt } from './parser.js';
 import { LINE_COLORS } from './colors.js';
+import { initSync, signIn, signOut, markDirty, syncConfigured, syncUser } from './sync.js';
 
 // ---------- Données ----------
 const KEY = 'mesHoraires.v1';
@@ -17,8 +18,8 @@ let ui = { tab: 'jour', sel: null, month: null, open: {}, stops: {} };
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY)) || {};
-    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, bex: s.bex || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
-  } catch { return { days: {}, real: {}, excl: {}, bex: {}, settings: { ...DEFAULT_SETTINGS } }; }
+    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, bex: s.bex || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
+  } catch { return { days: {}, real: {}, excl: {}, bex: {}, upd: {}, settings: { ...DEFAULT_SETTINGS } }; }
 }
 function depotList() {
   const d = S.settings.depots;
@@ -30,6 +31,8 @@ function depotList() {
   return S.settings.depots;
 }
 const depotOf = (code) => depotList().find((d) => d.code.toUpperCase() === String(code || '').toUpperCase()) || null;
+function touch(key) { S.upd[key] = Date.now(); markDirty(key, () => S); }
+let syncState = '';
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch { toast('Stockage plein : exporte une sauvegarde'); }
@@ -344,6 +347,8 @@ function viewReglages() {
   <div class="sec">MES JOURNÉES</div>
   <div class="card"><div class="help">${n} journée(s) enregistrée(s) sur ce téléphone.</div><div class="acts"><button class="btn accent" data-act="import">Importer des PDF</button><button class="btn" data-act="export">Sauvegarder</button><button class="btn" data-act="restore">Restaurer</button></div>
   <div class="help">Sauvegarder crée un fichier avec tes journées, battements et réglages. Envoie-le de la tablette au téléphone, puis Restaurer.</div></div>
+  <div class="sec">SAUVEGARDE EN LIGNE</div>
+  <div class="card">${!syncConfigured() ? '<div class="help">Pas encore configurée.</div>' : syncUser() ? `<div class="help">Connecté avec ${esc(syncUser().email)}. ${syncState === 'error' ? '<b style="color:var(--accent)">Dernier envoi en échec, réessai à la prochaine modification.</b>' : 'Tes journées, battements et réglages sont copiés automatiquement.'}</div><div class="acts"><button class="btn ghost" data-act="logout">Se déconnecter</button></div>` : '<div class="help">Connecte-toi avec Google : tes données seront copiées en ligne et retrouvées sur n\u2019importe quel appareil, même après avoir effacé les données du navigateur.</div><div class="acts"><button class="btn accent" data-act="login">Se connecter avec Google</button></div>'}</div>
   <div class="sec">FOND DE L\u2019ÉCRAN JOURNÉE</div>
   <div class="card"><div class="acts"><button class="btn" data-act="bg">Choisir une image</button>${localStorage.getItem(BG_KEY) ? '<button class="btn ghost" data-act="bgdel">Retirer</button>' : ''}</div><div class="help">Par exemple le plan du réseau, affiché atténué derrière l\u2019heure.</div></div>
   <div class="sec">PÉNIBILITÉ</div>
@@ -353,7 +358,7 @@ function viewReglages() {
   <div class="sec">PAIE</div>
   <div class="card">${f('base', 'Salaire de base (CHF)')}${f('tNuit', 'Prime nuit (CHF/h)')}${f('tRepas', 'Indemnité repas (CHF)')}${f('tSam', 'Prime samedi (CHF/jour)')}${f('tDim', 'Prime dimanche/férié (CHF/jour)')}${f('avs', 'AVS (%)')}${f('ac', 'AC (%)')}${f('mat', 'Maternité (%)')}${f('laa', 'Accident LAA (%)')}${f('lpp', 'LPP (%)')}${f('lppCoord', 'Salaire coordonné LPP (% du base)')}</div>
   <div class="sec">DONNÉES</div>
-  <div class="card"><div class="acts"><button class="btn ghost" data-act="wipe">Tout effacer</button></div><div class="help">Tout reste sur ce téléphone. Rien n\u2019est envoyé sur internet.</div></div>`;
+  <div class="card"><div class="acts"><button class="btn ghost" data-act="wipe">Tout effacer</button></div><div class="help">« Tout effacer » vide ce téléphone seulement. Ce qui est sauvegardé en ligne revient à la prochaine connexion.</div></div>`;
 }
 
 // ---------- Import ----------
@@ -378,7 +383,7 @@ async function importPdfs(files) {
     try {
       const days = await readPdf(f);
       if (!days.length) failed++;
-      for (const d of days) { S.days[d.date] = d; added++; last = d.date; }
+      for (const d of days) { S.days[d.date] = d; touch(d.date); added++; last = d.date; }
     } catch (e) { console.error(e); failed++; }
   }
   save();
@@ -397,8 +402,10 @@ document.addEventListener('click', (e) => {
   if (a === 'import') $('#pdfInput').click();
   if (a === 'restore') $('#jsonInput').click();
   if (a === 'bg') $('#bgInput').click();
-  if (a === 'depadd') { depotList().push({ code: '', debut: '', fin: '' }); save(); render(); }
-  if (a === 'depdel') { depotList().splice(Number(el.dataset.i), 1); save(); render(); }
+  if (a === 'depadd') { depotList().push({ code: '', debut: '', fin: '' }); touch('_meta'); save(); render(); }
+  if (a === 'depdel') { depotList().splice(Number(el.dataset.i), 1); touch('_meta'); save(); render(); }
+  if (a === 'login') signIn().catch((err) => toast('Connexion impossible : ' + (err.code || err.message)));
+  if (a === 'logout') signOut().then(render);
   if (a === 'bgdel') { localStorage.removeItem(BG_KEY); render(); }
   if (a === 'prev' || a === 'next') { const i = dates.indexOf(ui.sel) + (a === 'next' ? 1 : -1); if (dates[i]) ui.sel = dates[i]; render(); }
   if (a === 'toggle') { const k = el.dataset.k; const pi = Number(k.split('-').pop()); ui.open[k] = !(ui.open[k] ?? pi === 0); render(); }
@@ -420,20 +427,20 @@ document.addEventListener('change', (e) => {
   if (el.dataset.act === 'real') {
     const date = el.dataset.date; S.real[date] = S.real[date] || {};
     if (el.value === '') delete S.real[date][el.dataset.k]; else S.real[date][el.dataset.k] = Number(el.value);
-    save(); render();
+    touch(date); save(); render();
   }
   if (el.dataset.act === 'dep') {
     const d = depotList()[Number(el.dataset.i)], f = el.dataset.f;
     d[f] = f === 'code' ? el.value.trim().toUpperCase() : (el.value === '' ? '' : Number(el.value));
-    save();
+    touch('_meta'); save();
   }
   if (el.dataset.act === 'excl') {
     const date = el.dataset.date; S.excl[date] = S.excl[date] || {};
     if (el.value === '') delete S.excl[date][el.dataset.k]; else S.excl[date][el.dataset.k] = Number(el.value);
-    save(); render();
+    touch(date); save(); render();
   }
-  if (el.dataset.act === 'set') { S.settings[el.dataset.k] = el.value.trim().replace(',', '.'); save(); }
-  if (el.dataset.act === 'bex') { if (el.value === '') delete S.bex[el.dataset.ym]; else S.bex[el.dataset.ym] = Number(el.value); save(); render(); }
+  if (el.dataset.act === 'set') { S.settings[el.dataset.k] = el.value.trim().replace(',', '.'); touch('_meta'); save(); }
+  if (el.dataset.act === 'bex') { if (el.value === '') delete S.bex[el.dataset.ym]; else S.bex[el.dataset.ym] = Number(el.value); touch('_meta'); save(); render(); }
 });
 
 $('#pdfInput').addEventListener('change', (e) => { if (e.target.files.length) importPdfs([...e.target.files]); e.target.value = ''; });
@@ -447,6 +454,7 @@ $('#jsonInput').addEventListener('change', async (e) => {
     S.bex = { ...S.bex, ...(data.bex || {}) };
     for (const [d, r] of Object.entries(data.excl || {})) S.excl[d] = { ...(S.excl[d] || {}), ...r };
     if (data.settings) S.settings = { ...S.settings, ...data.settings };
+    Object.keys(data.days).forEach(touch); touch('_meta');
     save(); toast(`${Object.keys(data.days).length} journée(s) restaurée(s)`); render();
   } catch { toast('Ce fichier n\u2019est pas une sauvegarde valide'); }
 });
@@ -466,6 +474,17 @@ $('#bgInput').addEventListener('change', (e) => {
 
 // Compte à rebours à jour chaque minute
 setInterval(() => { if (ui.tab === 'jour' && !document.activeElement?.matches('input')) render(); }, 60000);
+
+initSync(() => S, (inc) => {
+  for (const [d, r] of Object.entries(inc.days)) { S.days[d] = r.day; S.real[d] = r.real || {}; S.excl[d] = r.excl || {}; S.upd[d] = r.upd || 0; }
+  if (inc.meta) { S.settings = { ...DEFAULT_SETTINGS, ...(inc.meta.settings || {}) }; S.bex = inc.meta.bex || {}; S.upd._meta = inc.meta.upd || 0; }
+  save(); render();
+}, (st) => {
+  if (st === 'synced' && syncState !== 'synced') toast('Sauvegarde en ligne à jour');
+  if (st === 'error') toast('Sauvegarde en ligne impossible pour le moment');
+  syncState = st;
+  if (ui.tab === 'reglages') render();
+}).catch((e) => console.error(e));
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // Recharge une fois quand une nouvelle version prend la main
