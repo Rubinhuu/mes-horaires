@@ -82,8 +82,8 @@ function holidays(y) {
   });
 }
 const holiday = (s) => holidays(Number(s.slice(0, 4)))[s] || null;
-// Fériés payés comme dimanche (le 31 décembre compte comme un dimanche)
-const payHoliday = (s) => holiday(s);
+// Fériés payés comme dimanche : le 31 décembre n'est pas férié aux TPG
+const payHoliday = (s) => { const h = holiday(s); return h && h !== 'Restauration genevoise' ? h : null; };
 const num = (k) => Number(S.settings[k]) || 0;
 const r05 = (v) => Math.round(v * 20) / 20;
 
@@ -104,11 +104,16 @@ function payOf(day) {
   let nuit = 0;
   for (const p of ps) nuit += overlap(p.debut, p.fin, 1200, 1800);
   const nuitH = Math.ceil(nuit / 60);
-  // REPAS : MIDI si début1 <= 11h14 et fin1 > 14h01 ; SOIR si début2 <= 18h29 et fin2 >= 21h16
-  const p1 = ps[0], p2 = ps[1];
-  const midi = p1 && p1.debut <= 674 && p1.fin > 841;
-  const soir = p2 && p2.debut <= 1109 && p2.fin >= 1276;
-  const repas = midi || soir ? 1 : 0;
+  // REPAS : la journée complète doit couvrir le créneau (11h14-14h01 ou 18h29-21h16)
+  // et la pause ne doit pas être prise dans ce créneau (moins de 30 min dedans).
+  const deb = ps[0].debut, fin = Math.max(...ps.map((p) => p.fin));
+  let repas = 0;
+  for (const [a, b] of [[674, 841], [1109, 1276]]) {
+    if (deb > a || fin < b) continue;
+    let pause = 0;
+    for (let i = 1; i < ps.length; i++) pause += overlap(ps[i - 1].fin, ps[i].debut, a, b);
+    if (pause < 30) repas = 1;
+  }
   // SAMEDI / DIMANCHE : préfixe du code de journée (6 = samedi, 7 = dimanche) ; férié = dimanche
   const code = String(day.id || ''), wd = s2d(day.date).getDay(), fer = payHoliday(day.date);
   const byCode = /^\d/.test(code);
