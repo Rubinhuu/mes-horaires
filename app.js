@@ -1,5 +1,6 @@
 import { parseTimeCard, fmt } from './parser.js';
 import { LINE_COLORS } from './colors.js';
+import { RELEVES } from './releves.js';
 import { initSync, signIn, signOut, markDirty, syncConfigured, syncUser } from './sync.js';
 
 // ---------- Données ----------
@@ -34,6 +35,16 @@ function depotList() {
 // Code Hastus du PDF (CVIN18) → abréviation du lieu de relève (CL)
 const relMap = () => (S.settings.releves = S.settings.releves || { ...DEFAULT_SETTINGS.releves });
 const rel = (code) => relMap()[code] || code;
+const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Propose des abréviations de la liste officielle pour un arrêt du PDF
+function suggest(nom, seg) {
+  const n = norm(nom);
+  if (!n) return [];
+  let c = RELEVES.filter((r) => { const p = norm(r.p); return n.includes(p) || p.startsWith(n); });
+  if (seg?.ligne) { const withLine = c.filter((r) => r.l.includes(seg.ligne)); if (withLine.length) c = withLine; }
+  const route = norm([seg?.vers, ...(seg?.stops || []).map((x) => x.nom)].join(' '));
+  return c.map((r) => ({ ...r, likely: r.dir.some((d) => route.includes(norm(d).split(' ')[0])) })).sort((a, b) => b.likely - a.likely);
+}
 const known = (code) => !!relMap()[code] || !!depotOf(code);
 const depotOf = (code) => { const c = String(relMap()[code] || code || '').toUpperCase(); return depotList().find((d) => d.code.toUpperCase() === c) || null; };
 function touch(key) { S.upd[key] = Date.now(); markDirty(key, () => S); }
@@ -223,13 +234,14 @@ function viewJour() {
 
   const unknown = [];
   day.pieces.forEach((p) => {
-    if (!known(p.lieuDebut)) unknown.push([p.lieuDebut, p.segments[0]?.de || '']);
-    if (!known(p.lieuFin)) unknown.push([p.lieuFin, p.segments[p.segments.length - 1]?.vers || '']);
+    if (!known(p.lieuDebut)) unknown.push([p.lieuDebut, p.segments[0]?.de || '', p.segments[0]]);
+    if (!known(p.lieuFin)) { const last = p.segments[p.segments.length - 1]; unknown.push([p.lieuFin, last?.vers || '', null]); }
   });
   const seen = new Set();
-  for (const [code, nom] of unknown) {
+  for (const [code, nom, seg] of unknown) {
     if (seen.has(code)) continue; seen.add(code);
-    html += `<div class="card"><div class="field"><label for="r-${esc(code)}">Lieu inconnu <b>${esc(code)}</b>${nom ? ` · ${esc(nom)}` : ''}<br><small style="color:var(--muted)">Ton abréviation (ex. CL)</small></label><input id="r-${esc(code)}" data-act="rel" data-code="${esc(code)}" autocapitalize="characters" style="width:80px;text-align:center"></div></div>`;
+    const sug = suggest(nom, seg);
+    html += `<div class="card">${sug.length ? `<div class="help">${esc(code)} = ${esc(nom)}${seg?.ligne ? `, ligne ${esc(seg.ligne)} vers ${esc(seg.vers)}` : ''}. Choisis :</div><div class="acts" style="padding-top:0">${sug.map((r) => `<button class="btn ${r.likely ? 'accent' : 'ghost'}" data-act="relpick" data-code="${esc(code)}" data-v="${esc(r.c)}" style="text-align:left;line-height:1.2;padding:8px 12px"><b>${esc(r.c)}</b> <small style="font-weight:500">${esc(r.d.replace(/^[^(]*\(/, '(').replace(/\)$/, ')'))}</small></button>`).join('')}</div>` : ''}<div class="field"><label for="r-${esc(code)}">Lieu inconnu <b>${esc(code)}</b>${nom ? ` · ${esc(nom)}` : ''}<br><small style="color:var(--muted)">Ou tape l\u2019abréviation</small></label><input id="r-${esc(code)}" data-act="rel" data-code="${esc(code)}" autocapitalize="characters" style="width:80px;text-align:center"></div></div>`;
   }
 
   day.pieces.forEach((p, pi) => {
@@ -423,6 +435,7 @@ document.addEventListener('click', (e) => {
   if (a === 'bg') $('#bgInput').click();
   if (a === 'depadd') { depotList().push({ code: '', debut: '', fin: '' }); touch('_meta'); save(); render(); }
   if (a === 'depdel') { depotList().splice(Number(el.dataset.i), 1); touch('_meta'); save(); render(); }
+  if (a === 'relpick') { relMap()[el.dataset.code] = el.dataset.v; touch('_meta'); save(); render(); toast(`${el.dataset.code} = ${el.dataset.v}`); }
   if (a === 'login') signIn().catch((err) => toast('Connexion impossible : ' + (err.code || err.message)));
   if (a === 'logout') signOut().then(render);
   if (a === 'bgdel') { localStorage.removeItem(BG_KEY); render(); }
