@@ -8,7 +8,7 @@ const BG_KEY = 'mesHoraires.bg';
 const DEFAULT_SETTINGS = {
   base: 6295.40, tNuit: 6.00, tRepas: 16.10, tSam: 62.70, tDim: 62.70,
   avs: 5.3, ac: 1.1, mat: 0.032, laa: 0.563, lpp: 9.5, lppCoord: 51.2463,
-  depots: 'DE', exclDebut: 14, exclFin: 12,
+  depots: [{ code: 'DE', debut: 14, fin: 12 }, { code: 'DJ', debut: '', fin: '' }, { code: 'DV', debut: '', fin: '' }],
   soldeInit: 142, soldeDate: '2026-11-30'
 };
 let S = load();
@@ -20,6 +20,16 @@ function load() {
     return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, bex: s.bex || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
   } catch { return { days: {}, real: {}, excl: {}, bex: {}, settings: { ...DEFAULT_SETTINGS } }; }
 }
+function depotList() {
+  const d = S.settings.depots;
+  if (Array.isArray(d)) return d;
+  // ancienne version : un seul champ texte + deux temps
+  const list = String(d || '').split(/[\s,;]+/).filter(Boolean).map((code) => ({ code, debut: S.settings.exclDebut ?? '', fin: S.settings.exclFin ?? '' }));
+  for (const code of ['DJ', 'DV']) if (!list.some((x) => x.code === code)) list.push({ code, debut: '', fin: '' });
+  S.settings.depots = list;
+  return S.settings.depots;
+}
+const depotOf = (code) => depotList().find((d) => d.code.toUpperCase() === String(code || '').toUpperCase()) || null;
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch { toast('Stockage plein : exporte une sauvegarde'); }
@@ -97,10 +107,11 @@ function mainLine(p) {
 function exclOf(day, pi) {
   const v = S.excl[day.date]?.[pi];
   if (v !== undefined && v !== '') return Number(v);
-  const p = day.pieces[pi], depots = String(S.settings.depots).split(/[\s,;]+/).filter(Boolean);
+  const p = day.pieces[pi];
   let x = 0;
-  if (depots.includes(p.lieuDebut)) x += num('exclDebut');
-  if (depots.includes(p.lieuFin)) x += num('exclFin');
+  const a = depotOf(p.lieuDebut), b = depotOf(p.lieuFin);
+  if (a) x += Number(a.debut) || 0;
+  if (b) x += Number(b.fin) || 0;
   return x;
 }
 
@@ -231,7 +242,7 @@ function viewJour() {
         });
       });
       html += `<div class="batt"><div class="txt">Conduite + battement · ${dur(pen.pieces[pi].cb)}<br><b>${fmt(p.debut)}–${fmt(p.fin)}, moins les minutes à exclure</b></div><label for="x-${key}">exclure</label><input id="x-${key}" type="number" inputmode="numeric" min="0" placeholder="${pen.pieces[pi].excl}" value="${esc(S.excl[day.date]?.[pi] ?? '')}" data-act="excl" data-date="${day.date}" data-k="${pi}"></div>`;
-      if (p.rentreeDepot) html += `<div class="seg" style="cursor:default">${'<span class="chip" style="background:#3A4350;color:#E8ECF1">DÉP</span>'}<span class="pl">Rentrée dépôt</span><span class="tm">${fmt(p.rentreeDepot.debut)}–${fmt(p.rentreeDepot.fin)}</span></div>`;
+      if (p.rentreeDepot && depotOf(p.lieuFin)) html += `<div class="seg" style="cursor:default">${'<span class="chip" style="background:#3A4350;color:#E8ECF1">DÉP</span>'}<span class="pl">Rentrée dépôt ${esc(p.lieuFin)}</span><span class="tm">${fmt(p.rentreeDepot.debut)}–${fmt(p.rentreeDepot.fin)}</span></div>`;
       const nt = [...notes].filter((n) => day.notes[n]).map((n) => `<b>${esc(n)}</b> ${esc(day.notes[n])}`);
       if (nt.length) html += `<div class="note">${nt.join('<br>')}</div>`;
       html += '</div>';
@@ -336,7 +347,8 @@ function viewReglages() {
   <div class="sec">FOND DE L\u2019ÉCRAN JOURNÉE</div>
   <div class="card"><div class="acts"><button class="btn" data-act="bg">Choisir une image</button>${localStorage.getItem(BG_KEY) ? '<button class="btn ghost" data-act="bgdel">Retirer</button>' : ''}</div><div class="help">Par exemple le plan du réseau, affiché atténué derrière l\u2019heure.</div></div>
   <div class="sec">PÉNIBILITÉ</div>
-  <div class="card">${f('soldeInit', 'Solde BEX de départ (min)', 'min', 'numeric')}<div class="field"><label for="s-soldeDate">Arrêté au</label><input id="s-soldeDate" type="date" value="${esc(st.soldeDate)}" data-act="set" data-k="soldeDate" style="width:150px"></div>${f('depots', 'Codes de dépôt', 'DE', 'text')}${f('exclDebut', 'À exclure si la tranche commence au dépôt', 'min', 'numeric')}${f('exclFin', 'À exclure si la tranche finit au dépôt', 'min', 'numeric')}
+  <div class="card">${f('soldeInit', 'Solde BEX de départ (min)', 'min', 'numeric')}<div class="field"><label for="s-soldeDate">Arrêté au</label><input id="s-soldeDate" type="date" value="${esc(st.soldeDate)}" data-act="set" data-k="soldeDate" style="width:150px"></div></div><div class="sec">DÉPÔTS · MINUTES À EXCLURE</div><div class="card"><div class="field" style="padding-top:12px;padding-bottom:4px;border:0"><span style="flex:1"></span><span class="lbl" style="width:70px;text-align:center">DÉPÔT</span><span class="lbl" style="width:72px;text-align:center">DÉBUT</span><span class="lbl" style="width:72px;text-align:center">FIN</span><span style="width:44px"></span></div>${depotList().map((d, i) => `<div class="field"><span style="flex:1"></span><input aria-label="Code du dépôt" value="${esc(d.code)}" data-act="dep" data-i="${i}" data-f="code" style="width:70px;text-align:center"><input aria-label="Minutes à exclure en début de tranche" inputmode="numeric" value="${esc(d.debut)}" placeholder="début" data-act="dep" data-i="${i}" data-f="debut" style="width:72px"><input aria-label="Minutes à exclure en fin de tranche" inputmode="numeric" value="${esc(d.fin)}" placeholder="fin" data-act="dep" data-i="${i}" data-f="fin" style="width:72px"><button class="btn ghost" data-act="depdel" data-i="${i}" aria-label="Retirer ${esc(d.code)}">✕</button></div>`).join('')}<div class="acts"><button class="btn" data-act="depadd">+ Ajouter un dépôt</button></div>
+  <div class="help">Début : minutes retirées quand une tranche commence à ce dépôt (sortie du véhicule). Fin : quand elle finit à ce dépôt (rentrée). La rentrée dépôt n'apparaît que pour les tranches qui finissent à un de ces dépôts.</div></div><div class="card">
   <div class="help">Règles du roulement fixe : conduite + battement par tranche (plus de 4h : 4 min, plus de 4h15 ou 4h30 : 8 min, sans additionner), fin après 27h : 10, repos sous 12h : 10, plus de 2 battements sous 5 min : 6, deux tranches sur la même ligne principale : 5.</div></div>
   <div class="sec">PAIE</div>
   <div class="card">${f('base', 'Salaire de base (CHF)')}${f('tNuit', 'Prime nuit (CHF/h)')}${f('tRepas', 'Indemnité repas (CHF)')}${f('tSam', 'Prime samedi (CHF/jour)')}${f('tDim', 'Prime dimanche/férié (CHF/jour)')}${f('avs', 'AVS (%)')}${f('ac', 'AC (%)')}${f('mat', 'Maternité (%)')}${f('laa', 'Accident LAA (%)')}${f('lpp', 'LPP (%)')}${f('lppCoord', 'Salaire coordonné LPP (% du base)')}</div>
@@ -385,6 +397,8 @@ document.addEventListener('click', (e) => {
   if (a === 'import') $('#pdfInput').click();
   if (a === 'restore') $('#jsonInput').click();
   if (a === 'bg') $('#bgInput').click();
+  if (a === 'depadd') { depotList().push({ code: '', debut: '', fin: '' }); save(); render(); }
+  if (a === 'depdel') { depotList().splice(Number(el.dataset.i), 1); save(); render(); }
   if (a === 'bgdel') { localStorage.removeItem(BG_KEY); render(); }
   if (a === 'prev' || a === 'next') { const i = dates.indexOf(ui.sel) + (a === 'next' ? 1 : -1); if (dates[i]) ui.sel = dates[i]; render(); }
   if (a === 'toggle') { const k = el.dataset.k; const pi = Number(k.split('-').pop()); ui.open[k] = !(ui.open[k] ?? pi === 0); render(); }
@@ -407,6 +421,11 @@ document.addEventListener('change', (e) => {
     const date = el.dataset.date; S.real[date] = S.real[date] || {};
     if (el.value === '') delete S.real[date][el.dataset.k]; else S.real[date][el.dataset.k] = Number(el.value);
     save(); render();
+  }
+  if (el.dataset.act === 'dep') {
+    const d = depotList()[Number(el.dataset.i)], f = el.dataset.f;
+    d[f] = f === 'code' ? el.value.trim().toUpperCase() : (el.value === '' ? '' : Number(el.value));
+    save();
   }
   if (el.dataset.act === 'excl') {
     const date = el.dataset.date; S.excl[date] = S.excl[date] || {};
@@ -448,5 +467,11 @@ $('#bgInput').addEventListener('change', (e) => {
 // Compte à rebours à jour chaque minute
 setInterval(() => { if (ui.tab === 'jour' && !document.activeElement?.matches('input')) render(); }, 60000);
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // Recharge une fois quand une nouvelle version prend la main
+  const had = !!navigator.serviceWorker.controller;
+  let done = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !done) { done = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
+}
 render();
