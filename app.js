@@ -9,6 +9,7 @@ const BG_KEY = 'mesHoraires.bg';
 // Valeurs reprises du calculateur Salaire et de l'app Pénibilité
 const DEFAULT_SETTINGS = {
   base: 6295.40, tNuit: 6.00, tRepas: 16.10, tSam: 62.70, tDim: 62.70,
+  accSeuil: 23, accFixe: 387.25, accJour: 17.50, accDemi: 8.80, fidPct: '',
   avs: 5.3, ac: 1.1, mat: 0.032, laa: 0.563, lpp: 9.5, lppCoord: 51.2463,
   depots: [{ code: 'DE', debut: 14, fin: 12 }, { code: 'DJ', debut: '', fin: '' }, { code: 'DV', debut: '', fin: '' }],
   releves: { CVIN18: 'CL', JOCT08: 'JO' },
@@ -20,8 +21,8 @@ let ui = { tab: 'jour', sel: null, month: null, open: {}, stops: {} };
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY)) || {};
-    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, bex: s.bex || {}, usages: s.usages || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
-  } catch { return { days: {}, real: {}, excl: {}, bex: {}, usages: {}, upd: {}, settings: { ...DEFAULT_SETTINGS } }; }
+    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, acc: s.acc || {}, bex: s.bex || {}, usages: s.usages || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
+  } catch { return { days: {}, real: {}, excl: {}, acc: {}, bex: {}, usages: {}, upd: {}, settings: { ...DEFAULT_SETTINGS } }; }
 }
 function depotList() {
   const d = S.settings.depots;
@@ -264,6 +265,8 @@ function viewJour() {
       <div class="route">${esc(p.segments[0]?.de || '')} → ${esc(p.segments[p.segments.length - 1]?.vers || p.lieuFin)}</div>
       <div class="row" style="width:100%"><div class="chips">${p.lignes.map(chip).join('')}</div><span class="battsum">${battTxt} · ${open ? 'masquer' : 'détail'}</span></div>
     </button>`;
+    const accOn = !!S.acc[day.date]?.[pi];
+    html += `<div class="acts" style="padding:0 14px 12px"><button class="btn ${accOn ? 'accent' : 'ghost'}" data-act="acc" data-date="${day.date}" data-k="${pi}" aria-pressed="${accOn}">${accOn ? '✓ ' : ''}Accompagnement</button></div>`;
     if (open) {
       html += '<div class="detail">';
       const notes = new Set();
@@ -390,6 +393,19 @@ function viewPaie() {
     ['Prime samedi', `${t.sam} j`, num('tSam'), t.sam],
     ['Prime dimanche / férié', `${t.dim} j`, num('tDim'), t.dim]
   ].map(([l, q, taux, n]) => ({ l, q, taux, v: r05(n * taux) }));
+  // Accompagnement : une demi-journée par tranche cochée ; prime fixe dès le seuil de jours
+  let demi = 0, jours = 0;
+  for (const d of days) { const n = Object.values(S.acc[d.date] || {}).filter(Boolean).length; if (n) { jours++; demi += n; } }
+  if (demi) {
+    if (jours >= num('accSeuil')) primes.push({ l: 'Accompagnement (prime fixe)', q: `${jours} j`, taux: num('accFixe'), v: r05(num('accFixe')) });
+    else {
+      const full = days.filter((d) => Object.values(S.acc[d.date] || {}).filter(Boolean).length >= 2).length, half = demi - full * 2;
+      if (full) primes.push({ l: 'Accompagnement journée', q: `${full} j`, taux: num('accJour'), v: r05(full * num('accJour')) });
+      if (half) primes.push({ l: 'Accompagnement demi-journée', q: `${half}`, taux: num('accDemi'), v: r05(half * num('accDemi')) });
+    }
+  }
+  // Prime fidélité : sur la paie de juin, en % du salaire de base
+  if (payYm.endsWith('-06') && num('fidPct')) primes.push({ l: 'Prime fidélité', q: `${S.settings.fidPct} %`, taux: base, v: r05(base * num('fidPct') / 100), pct: true });
   const totP = primes.reduce((a, x) => a + x.v, 0), brut = r05(base + totP);
   const coord = r05(base * num('lppCoord') / 100);
   const ded = [
@@ -400,7 +416,7 @@ function viewPaie() {
   return `<div class="row" style="padding:20px 0 12px"><div><div class="h1">Paie de ${MOIS[Number(payYm.slice(5)) - 1]}</div><div class="route">heures de ${monthTitle(ym).toLowerCase()}</div></div><div style="display:flex;gap:8px"><button class="btn" data-act="mprev" aria-label="Mois précédent">‹</button><button class="btn" data-act="mnext" aria-label="Mois suivant">›</button></div></div>
   <div class="grid2"><div class="stat"><div class="k">NET ESTIMÉ</div><div class="v acc">${money(r05(brut - totD))}</div><div class="s">CHF</div></div><div class="stat"><div class="k">BRUT</div><div class="v">${money(brut)}</div><div class="s">dont ${money(totP)} de primes</div></div></div>
   <div class="sec">PRIMES</div>
-  <div class="card lines">${primes.map((x) => `<div class="l"><span>${x.l} · ${x.q} × ${money(x.taux)}</span><span>${money(x.v)}</span></div>`).join('')}<div class="l tot"><span>Total primes</span><span>${money(totP)}</span></div></div>
+  <div class="card lines">${primes.map((x) => `<div class="l"><span>${x.l} · ${x.pct ? `${x.q} de ${money(x.taux)}` : `${x.q} × ${money(x.taux)}`}</span><span>${money(x.v)}</span></div>`).join('')}<div class="l tot"><span>Total primes</span><span>${money(totP)}</span></div></div>
   <div class="sec">DÉDUCTIONS</div>
   <div class="card lines">${ded.map((x) => `<div class="l"><span>${x.l} · ${x.pc} %</span><span>−${money(x.v)}</span></div>`).join('')}<div class="l tot"><span>Total déductions</span><span>−${money(totD)}</span></div></div>
   <div class="help">Salaire de base ${money(base)} · LPP sur le salaire coordonné de ${money(coord)}. ${days.length} journée(s) comptée(s)${aVenir ? `, dont ${aVenir} à venir` : ''}. La pénibilité n\u2019est pas dans la paie : elle va dans ton compteur. Montants arrondis à 5 centimes.</div>`;
@@ -426,6 +442,10 @@ function viewReglages() {
   <div class="help">Le PDF donne le code Hastus de l'arrêt (CVIN18). L'app affiche ton abréviation à la place. Un code inconnu t'est demandé sur l'écran Journée. Vide une case pour retirer la correspondance.</div></div>
   <div class="sec">PAIE</div>
   <div class="card">${f('base', 'Salaire de base (CHF)')}${f('tNuit', 'Prime nuit (CHF/h)')}${f('tRepas', 'Indemnité repas (CHF)')}${f('tSam', 'Prime samedi (CHF/jour)')}${f('tDim', 'Prime dimanche/férié (CHF/jour)')}${f('avs', 'AVS (%)')}${f('ac', 'AC (%)')}${f('mat', 'Maternité (%)')}${f('laa', 'Accident LAA (%)')}${f('lpp', 'LPP (%)')}${f('lppCoord', 'Salaire coordonné LPP (% du base)')}</div>
+  <div class="sec">ACCOMPAGNEMENT</div>
+  <div class="card">${f('accSeuil', 'Seuil prime fixe (jours/mois)', 'j', 'numeric')}${f('accFixe', 'Prime fixe (CHF)')}${f('accJour', 'Prime par journée (CHF)')}${f('accDemi', 'Prime par demi-journée (CHF)')}<div class="help">Coche « Accompagnement » sous chaque tranche concernée sur l\u2019écran Journée. Une tranche = une demi-journée, les deux = une journée.</div></div>
+  <div class="sec">PRIME FIDÉLITÉ (JUIN)</div>
+  <div class="card">${f('fidPct', 'Prime fidélité (% du salaire de base)', '%')}<div class="help">Ajoutée sur la paie de juin.</div></div>
   <div class="sec">DONNÉES</div>
   <div class="card"><div class="acts"><button class="btn ghost" data-act="wipe">Tout effacer</button></div><div class="help">« Tout effacer » vide ce téléphone seulement. Ce qui est sauvegardé en ligne revient à la prochaine connexion.</div></div>`;
 }
@@ -474,6 +494,11 @@ document.addEventListener('click', (e) => {
   if (a === 'depadd') { depotList().push({ code: '', debut: '', fin: '' }); touch('_meta'); save(); render(); }
   if (a === 'depdel') { depotList().splice(Number(el.dataset.i), 1); touch('_meta'); save(); render(); }
   if (a === 'relpick') { relMap()[el.dataset.code] = el.dataset.v; touch('_meta'); save(); render(); toast(`${el.dataset.code} = ${el.dataset.v}`); }
+  if (a === 'acc') {
+    const date = el.dataset.date; S.acc[date] = S.acc[date] || {};
+    S.acc[date][el.dataset.k] = !S.acc[date][el.dataset.k];
+    touch(date); save(); render();
+  }
   if (a === 'uadd') {
     const min = Number($('#u-min').value);
     if (!min) { toast('Indique les minutes'); return; }
@@ -536,6 +561,7 @@ $('#jsonInput').addEventListener('change', async (e) => {
     S.bex = { ...S.bex, ...(data.bex || {}) };
     S.usages = { ...S.usages, ...(data.usages || {}) };
     for (const [d, r] of Object.entries(data.excl || {})) S.excl[d] = { ...(S.excl[d] || {}), ...r };
+    for (const [d, r] of Object.entries(data.acc || {})) S.acc[d] = { ...(S.acc[d] || {}), ...r };
     if (data.settings) S.settings = { ...S.settings, ...data.settings };
     Object.keys(data.days).forEach(touch); touch('_meta');
     save(); toast(`${Object.keys(data.days).length} journée(s) restaurée(s)`); render();
@@ -559,7 +585,7 @@ $('#bgInput').addEventListener('change', (e) => {
 setInterval(() => { if (ui.tab === 'jour' && !document.activeElement?.matches('input')) render(); }, 60000);
 
 initSync(() => S, (inc) => {
-  for (const [d, r] of Object.entries(inc.days)) { S.days[d] = r.day; S.real[d] = r.real || {}; S.excl[d] = r.excl || {}; S.upd[d] = r.upd || 0; }
+  for (const [d, r] of Object.entries(inc.days)) { S.days[d] = r.day; S.real[d] = r.real || {}; S.excl[d] = r.excl || {}; S.acc[d] = r.acc || {}; S.upd[d] = r.upd || 0; }
   if (inc.meta) { S.settings = { ...DEFAULT_SETTINGS, ...(inc.meta.settings || {}) }; S.bex = inc.meta.bex || {}; S.usages = inc.meta.usages || {}; S.upd._meta = inc.meta.upd || 0; }
   save(); render();
 }, (st) => {

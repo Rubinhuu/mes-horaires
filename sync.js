@@ -80,7 +80,7 @@ async function flush(getState) {
   let n = 0;
   for (const key of [...dirty]) {
     if (key === '_meta') batch.set(metaRef(), { settings: clean(S.settings), bex: clean(S.bex), usages: clean(S.usages), upd: S.upd._meta || Date.now() });
-    else if (S.days[key]) batch.set(dayRef(key), { day: clean(S.days[key]), real: clean(S.real[key]), excl: clean(S.excl[key]), upd: S.upd[key] || Date.now() });
+    else if (S.days[key]) batch.set(dayRef(key), { day: clean(S.days[key]), real: clean(S.real[key]), excl: clean(S.excl[key]), acc: clean(S.acc[key]), upd: S.upd[key] || Date.now() });
     else batch.delete(dayRef(key));
     dirty.delete(key);
     if (++n >= 400) break;
