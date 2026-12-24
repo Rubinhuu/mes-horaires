@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS = {
   base: 6295.40, tNuit: 6.00, tRepas: 16.10, tSam: 62.70, tDim: 62.70,
   avs: 5.3, ac: 1.1, mat: 0.032, laa: 0.563, lpp: 9.5, lppCoord: 51.2463,
   depots: [{ code: 'DE', debut: 14, fin: 12 }, { code: 'DJ', debut: '', fin: '' }, { code: 'DV', debut: '', fin: '' }],
+  releves: { CVIN18: 'CL', JOCT08: 'JO' },
   soldeInit: 142, soldeDate: '2026-11-30'
 };
 let S = load();
@@ -30,7 +31,11 @@ function depotList() {
   S.settings.depots = list;
   return S.settings.depots;
 }
-const depotOf = (code) => depotList().find((d) => d.code.toUpperCase() === String(code || '').toUpperCase()) || null;
+// Code Hastus du PDF (CVIN18) → abréviation du lieu de relève (CL)
+const relMap = () => (S.settings.releves = S.settings.releves || { ...DEFAULT_SETTINGS.releves });
+const rel = (code) => relMap()[code] || code;
+const known = (code) => !!relMap()[code] || !!depotOf(code);
+const depotOf = (code) => { const c = String(relMap()[code] || code || '').toUpperCase(); return depotList().find((d) => d.code.toUpperCase() === c) || null; };
 function touch(key) { S.upd[key] = Date.now(); markDirty(key, () => S); }
 let syncState = '';
 function save() {
@@ -211,10 +216,21 @@ function viewJour() {
   const dates = sortedDates(), idx = dates.indexOf(day.date);
   let html = `<section class="hero">${bg ? `<div class="bgimg" style="background-image:url('${bg}')"></div><div class="shade"></div>` : ''}<div class="in">
     <div class="top"><span>${JOURS[dt.getDay()]} ${dt.getDate()} ${MOIS_C[dt.getMonth()]} · ${esc(day.type)}${hol ? ' · FÉRIÉ' : ''}</span><span class="count">${countdown(day)}</span></div>
-    <div class="big"><div class="t">${fmt(day.priseDebut)}</div><div class="sub">prise à ${esc(day.pieces[0].lieuDebut)}<br>fin ${fmt(day.priseFin)} · ${dur(day.travail)} de travail</div></div>
+    <div class="big"><div class="t">${fmt(day.priseDebut)}</div><div class="sub">prise à ${esc(rel(day.pieces[0].lieuDebut))}<br>fin ${fmt(day.priseFin)} · ${dur(day.travail)} de travail</div></div>
     <div><div class="bar" aria-hidden="true">${bar}</div><div class="barlbl"><span>${fmt(day.priseDebut)}</span>${day.coupure ? `<span>coupure ${fmt(day.coupure.debut)}–${fmt(day.coupure.fin)}</span>` : ''}<span>${fmt(day.priseFin)}</span></div></div>
   </div></section>
   <div class="daynav"><button class="btn ghost" data-act="prev" ${idx <= 0 ? 'disabled' : ''}>‹ Jour</button><button class="btn accent" data-act="import">+ Importer PDF</button><button class="btn ghost" data-act="next" ${idx >= dates.length - 1 ? 'disabled' : ''}>Jour ›</button></div>`;
+
+  const unknown = [];
+  day.pieces.forEach((p) => {
+    if (!known(p.lieuDebut)) unknown.push([p.lieuDebut, p.segments[0]?.de || '']);
+    if (!known(p.lieuFin)) unknown.push([p.lieuFin, p.segments[p.segments.length - 1]?.vers || '']);
+  });
+  const seen = new Set();
+  for (const [code, nom] of unknown) {
+    if (seen.has(code)) continue; seen.add(code);
+    html += `<div class="card"><div class="field"><label for="r-${esc(code)}">Lieu inconnu <b>${esc(code)}</b>${nom ? ` · ${esc(nom)}` : ''}<br><small style="color:var(--muted)">Ton abréviation (ex. CL)</small></label><input id="r-${esc(code)}" data-act="rel" data-code="${esc(code)}" autocapitalize="characters" style="width:80px;text-align:center"></div></div>`;
+  }
 
   day.pieces.forEach((p, pi) => {
     const key = `${day.date}-${pi}`;
@@ -222,7 +238,7 @@ function viewJour() {
     const pp = pen.pieces[pi];
     const battTxt = pp && pp.battReal !== pp.battPdf ? `battements ${pp.battReal} min (PDF ${pp.battPdf})` : `battements ${pp ? pp.battPdf : 0} min`;
     html += `<div class="card"><button class="tr-head" data-act="toggle" data-k="${key}" aria-expanded="${open}">
-      <div class="row" style="width:100%"><span class="lbl">TRANCHE ${pi + 1} · prise ${fmt(p.priseDebut)} ${esc(p.lieuDebut)}</span><span class="voit">${esc(p.voiture)}</span></div>
+      <div class="row" style="width:100%"><span class="lbl">TRANCHE ${pi + 1} · prise ${fmt(p.priseDebut)} ${esc(rel(p.lieuDebut))}</span><span class="voit">${esc(p.voiture)}</span></div>
       <div class="hours">${fmt(p.debut)} → ${fmt(p.priseFin)}</div>
       <div class="route">${esc(p.segments[0]?.de || '')} → ${esc(p.segments[p.segments.length - 1]?.vers || p.lieuFin)}</div>
       <div class="row" style="width:100%"><div class="chips">${p.lignes.map(chip).join('')}</div><span class="battsum">${battTxt} · ${open ? 'masquer' : 'détail'}</span></div>
@@ -245,7 +261,7 @@ function viewJour() {
         });
       });
       html += `<div class="batt"><div class="txt">Conduite + battement · ${dur(pen.pieces[pi].cb)}<br><b>${fmt(p.debut)}–${fmt(p.fin)}, moins les minutes à exclure</b></div><label for="x-${key}">exclure</label><input id="x-${key}" type="number" inputmode="numeric" min="0" placeholder="${pen.pieces[pi].excl}" value="${esc(S.excl[day.date]?.[pi] ?? '')}" data-act="excl" data-date="${day.date}" data-k="${pi}"></div>`;
-      if (p.rentreeDepot && depotOf(p.lieuFin)) html += `<div class="seg" style="cursor:default">${'<span class="chip" style="background:#3A4350;color:#E8ECF1">DÉP</span>'}<span class="pl">Rentrée dépôt ${esc(p.lieuFin)}</span><span class="tm">${fmt(p.rentreeDepot.debut)}–${fmt(p.rentreeDepot.fin)}</span></div>`;
+      if (p.rentreeDepot && depotOf(p.lieuFin)) html += `<div class="seg" style="cursor:default">${'<span class="chip" style="background:#3A4350;color:#E8ECF1">DÉP</span>'}<span class="pl">Rentrée dépôt ${esc(rel(p.lieuFin))}</span><span class="tm">${fmt(p.rentreeDepot.debut)}–${fmt(p.rentreeDepot.fin)}</span></div>`;
       const nt = [...notes].filter((n) => day.notes[n]).map((n) => `<b>${esc(n)}</b> ${esc(day.notes[n])}`);
       if (nt.length) html += `<div class="note">${nt.join('<br>')}</div>`;
       html += '</div>';
@@ -355,6 +371,9 @@ function viewReglages() {
   <div class="card">${f('soldeInit', 'Solde BEX de départ (min)', 'min', 'numeric')}<div class="field"><label for="s-soldeDate">Arrêté au</label><input id="s-soldeDate" type="date" value="${esc(st.soldeDate)}" data-act="set" data-k="soldeDate" style="width:150px"></div></div><div class="sec">DÉPÔTS · MINUTES À EXCLURE</div><div class="card"><div class="field" style="padding-top:12px;padding-bottom:4px;border:0"><span style="flex:1"></span><span class="lbl" style="width:70px;text-align:center">DÉPÔT</span><span class="lbl" style="width:72px;text-align:center">DÉBUT</span><span class="lbl" style="width:72px;text-align:center">FIN</span><span style="width:44px"></span></div>${depotList().map((d, i) => `<div class="field"><span style="flex:1"></span><input aria-label="Code du dépôt" value="${esc(d.code)}" data-act="dep" data-i="${i}" data-f="code" style="width:70px;text-align:center"><input aria-label="Minutes à exclure en début de tranche" inputmode="numeric" value="${esc(d.debut)}" placeholder="début" data-act="dep" data-i="${i}" data-f="debut" style="width:72px"><input aria-label="Minutes à exclure en fin de tranche" inputmode="numeric" value="${esc(d.fin)}" placeholder="fin" data-act="dep" data-i="${i}" data-f="fin" style="width:72px"><button class="btn ghost" data-act="depdel" data-i="${i}" aria-label="Retirer ${esc(d.code)}">✕</button></div>`).join('')}<div class="acts"><button class="btn" data-act="depadd">+ Ajouter un dépôt</button></div>
   <div class="help">Début : minutes retirées quand une tranche commence à ce dépôt (sortie du véhicule). Fin : quand elle finit à ce dépôt (rentrée). La rentrée dépôt n'apparaît que pour les tranches qui finissent à un de ces dépôts.</div></div><div class="card">
   <div class="help">Règles du roulement fixe : conduite + battement par tranche (plus de 4h : 4 min, plus de 4h15 ou 4h30 : 8 min, sans additionner), fin après 27h : 10, repos sous 12h : 10, plus de 2 battements sous 5 min : 6, deux tranches sur la même ligne principale : 5.</div></div>
+  <div class="sec">LIEUX DE RELÈVE</div>
+  <div class="card">${Object.entries(relMap()).sort().map(([c, v]) => `<div class="field"><label for="rl-${esc(c)}">${esc(c)}</label><input id="rl-${esc(c)}" data-act="rel" data-code="${esc(c)}" value="${esc(v)}" autocapitalize="characters" style="width:80px;text-align:center"></div>`).join('')}
+  <div class="help">Le PDF donne le code Hastus de l'arrêt (CVIN18). L'app affiche ton abréviation à la place. Un code inconnu t'est demandé sur l'écran Journée. Vide une case pour retirer la correspondance.</div></div>
   <div class="sec">PAIE</div>
   <div class="card">${f('base', 'Salaire de base (CHF)')}${f('tNuit', 'Prime nuit (CHF/h)')}${f('tRepas', 'Indemnité repas (CHF)')}${f('tSam', 'Prime samedi (CHF/jour)')}${f('tDim', 'Prime dimanche/férié (CHF/jour)')}${f('avs', 'AVS (%)')}${f('ac', 'AC (%)')}${f('mat', 'Maternité (%)')}${f('laa', 'Accident LAA (%)')}${f('lpp', 'LPP (%)')}${f('lppCoord', 'Salaire coordonné LPP (% du base)')}</div>
   <div class="sec">DONNÉES</div>
@@ -428,6 +447,11 @@ document.addEventListener('change', (e) => {
     const date = el.dataset.date; S.real[date] = S.real[date] || {};
     if (el.value === '') delete S.real[date][el.dataset.k]; else S.real[date][el.dataset.k] = Number(el.value);
     touch(date); save(); render();
+  }
+  if (el.dataset.act === 'rel') {
+    const v = el.value.trim().toUpperCase();
+    if (v) relMap()[el.dataset.code] = v; else delete relMap()[el.dataset.code];
+    touch('_meta'); save(); render();
   }
   if (el.dataset.act === 'dep') {
     const d = depotList()[Number(el.dataset.i)], f = el.dataset.f;
