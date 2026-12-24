@@ -20,8 +20,8 @@ let ui = { tab: 'jour', sel: null, month: null, open: {}, stops: {} };
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY)) || {};
-    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, bex: s.bex || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
-  } catch { return { days: {}, real: {}, excl: {}, bex: {}, upd: {}, settings: { ...DEFAULT_SETTINGS } }; }
+    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, bex: s.bex || {}, usages: s.usages || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
+  } catch { return { days: {}, real: {}, excl: {}, bex: {}, usages: {}, upd: {}, settings: { ...DEFAULT_SETTINGS } }; }
 }
 function depotList() {
   const d = S.settings.depots;
@@ -82,8 +82,8 @@ function holidays(y) {
   });
 }
 const holiday = (s) => holidays(Number(s.slice(0, 4)))[s] || null;
-// Fériés payés comme dimanche : la liste validée du calculateur Salaire (sans le 31 décembre)
-const payHoliday = (s) => { const h = holiday(s); return h && h !== 'Restauration genevoise' ? h : null; };
+// Fériés payés comme dimanche (le 31 décembre compte comme un dimanche)
+const payHoliday = (s) => holiday(s);
 const num = (k) => Number(S.settings[k]) || 0;
 const r05 = (v) => Math.round(v * 20) / 20;
 
@@ -97,20 +97,23 @@ function overlap(a, b, c, d) { return Math.max(0, Math.min(b, d) - Math.max(a, c
 
 // Paie d'une journée (règles du calculateur Salaire)
 function payOf(day) {
+  // Règles de regles_tpg.py (calculateur Salaire), validées sur 1935 codes
   const ps = day.pieces;
+  // NUIT : 20h-24h et 24h-30h ; le 00h-06h d'un service qui démarre le matin ne compte pas.
+  // Somme des pièces (pause exclue), arrondi à l'heure supérieure.
   let nuit = 0;
-  for (const p of ps) for (let k = -1; k <= 1; k++) nuit += overlap(p.debut, p.fin, k * 1440 + 1200, k * 1440 + 1800);
+  for (const p of ps) nuit += overlap(p.debut, p.fin, 1200, 1800);
   const nuitH = Math.ceil(nuit / 60);
-  const deb = ps[0].debut, fin = Math.max(...ps.map((p) => p.fin));
-  let repas = 0;
-  for (const [a, b] of [[674, 842], [1109, 1276]]) {
-    if (deb > a || fin < b) continue;
-    let pause = 0;
-    for (let i = 1; i < ps.length; i++) pause += overlap(ps[i - 1].fin, ps[i].debut, a, b);
-    if (pause < 30) repas++;
-  }
-  const wd = s2d(day.date).getDay(), fer = payHoliday(day.date);
-  const dim = wd === 0 || fer ? 1 : 0, sam = wd === 6 && !fer ? 1 : 0;
+  // REPAS : MIDI si début1 <= 11h14 et fin1 > 14h01 ; SOIR si début2 <= 18h29 et fin2 >= 21h16
+  const p1 = ps[0], p2 = ps[1];
+  const midi = p1 && p1.debut <= 674 && p1.fin > 841;
+  const soir = p2 && p2.debut <= 1109 && p2.fin >= 1276;
+  const repas = midi || soir ? 1 : 0;
+  // SAMEDI / DIMANCHE : préfixe du code de journée (6 = samedi, 7 = dimanche) ; férié = dimanche
+  const code = String(day.id || ''), wd = s2d(day.date).getDay(), fer = payHoliday(day.date);
+  const byCode = /^\d/.test(code);
+  const dim = fer || (byCode ? code[0] === '7' : wd === 0) ? 1 : 0;
+  const sam = !dim && (byCode ? code[0] === '6' : wd === 6) ? 1 : 0;
   let travail = 0;
   for (const p of ps) travail += p.priseFin - p.priseDebut;
   return { travail, nuit, nuitH, repas, sam, dim };
@@ -141,26 +144,26 @@ function penOf(day) {
     const excl = exclOf(day, pi);
     const cb = p.fin - p.debut - excl;
     const min = cb > 270 ? 8 : cb > 255 ? 8 : cb > 240 ? 4 : 0;
-    if (min) items.push({ label: `Tranche ${pi + 1} : conduite + battement ${dur(cb)}`, min });
+    if (min) items.push({ k: 'cb', label: `Tranche ${pi + 1} : conduite + battement ${dur(cb)}`, min });
     const battPdf = p.battements.reduce((a, b) => a + b.pdf, 0);
     const battReal = p.battements.reduce((a, b, bi) => a + (realOf(day.date, pi, bi) ?? b.pdf), 0);
     return { cb, excl, battPdf, battReal, ligne: mainLine(p) };
   });
   const fin = Math.max(...ps.map((p) => p.fin));
-  if (fin > 1620) items.push({ label: `Fin après 27h00 (${fmt(fin)})`, min: 10 });
+  if (fin > 1620) items.push({ k: 'noc', label: `Fin après 27h00 (${fmt(fin)})`, min: 10 });
   const prev = S.days[addDays(day.date, -1)];
   let repos = null;
   if (prev) {
     repos = 1440 + ps[0].debut - Math.max(...prev.pieces.map((p) => p.fin));
-    if (repos < 720) items.push({ label: `Repos ${dur(repos)} depuis la veille (< 12h)`, min: 10 });
+    if (repos < 720) items.push({ k: 'rep', label: `Repos ${dur(repos)} depuis la veille (< 12h)`, min: 10 });
   }
   let petits = 0;
   ps.forEach((p, pi) => p.battements.forEach((b, bi) => { if ((realOf(day.date, pi, bi) ?? b.pdf) < 5) petits++; }));
-  if (petits > 2) items.push({ label: `${petits} battements sous 5 min`, min: 6 });
+  if (petits > 2) items.push({ k: 'bat', label: `${petits} battements sous 5 min`, min: 6 });
   const cnt = {};
   pieces.forEach((x) => { if (x.ligne) cnt[x.ligne] = (cnt[x.ligne] || 0) + 1; });
   const dup = Object.keys(cnt).filter((l) => cnt[l] > 1);
-  if (dup.length) items.push({ label: `Deux tranches sur la ligne ${dup.join(', ')}`, min: 5 });
+  if (dup.length) items.push({ k: 'lig', label: `Deux tranches sur la ligne ${dup.join(', ')}`, min: 5 });
   return { pieces, items, total: items.reduce((a, x) => a + x.min, 0), petits, repos };
 }
 
@@ -185,6 +188,7 @@ function render() {
   if (ui.tab === 'jour') v.innerHTML = viewJour();
   if (ui.tab === 'mois') v.innerHTML = viewMois();
   if (ui.tab === 'paie') v.innerHTML = viewPaie();
+  if (ui.tab === 'pen') v.innerHTML = viewPen();
   if (ui.tab === 'reglages') v.innerHTML = viewReglages();
 }
 
@@ -302,13 +306,7 @@ function done(d) { return endOf(d) <= Date.now(); }
 
 function viewMois() {
   const ym = curMonth(), days = monthDays(ym), [y, m] = ym.split('-').map(Number);
-  const fini = days.filter(done);
-  const pen = fini.reduce((a, d) => a + penOf(d).total, 0);
-  const travail = fini.reduce((a, d) => a + payOf(d).travail, 0);
-  // Compteur : solde BEX de départ + mes minutes des journées terminées depuis
-  const st = S.settings;
-  const since = sortedDates().filter((d) => d > st.soldeDate && done(S.days[d]));
-  const solde = num('soldeInit') + since.reduce((a, d) => a + penOf(S.days[d]).total, 0);
+  const pay = days.reduce((a, d) => { const p = payOf(d); a.travail += p.travail; a.nuit += p.nuit; return a; }, { travail: 0, nuit: 0 });
   const first = new Date(y, m - 1, 1), n = new Date(y, m, 0).getDate(), today = d2s(new Date());
   let cal = ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x) => `<div class="h">${x}</div>`).join('');
   cal += '<div></div>'.repeat((first.getDay() + 6) % 7);
@@ -317,25 +315,59 @@ function viewMois() {
     const cls = [d ? 'w' : '', holiday(ds) ? 'f' : '', ds === today ? 'today' : ''].join(' ');
     cal += `<button class="${cls}" ${d ? `data-act="open" data-date="${ds}"` : 'disabled'} aria-label="${i}${d ? ' : ' + fmt(d.priseDebut) : ''}${holiday(ds) ? ', férié' : ''}">${i}${d ? `<small>${fmt(d.priseDebut)}</small>` : ''}</button>`;
   }
-  const bex = S.bex[ym];
-  let ecart = '';
-  if (bex !== undefined && bex !== '') {
-    const diff = pen - Number(bex), tol = Math.max(1, Math.round(Number(bex) * 0.05));
-    ecart = `<div class="help">Écart : ${diff > 0 ? '+' : ''}${diff} min · ${Math.abs(diff) <= tol ? 'dans la tolérance de 5 %' : `<b style="color:var(--accent)">au-delà des 5 % (${tol} min)</b>`}</div>`;
-  }
-  const seuils = [solde >= 482 ? 'jour complet possible' : solde >= 241 ? 'congé possible (dès 241 min)' : `${241 - solde} min avant un congé`, solde >= 200 ? 'prime possible (1 CHF/min dès 200)' : ''].filter(Boolean).join(' · ');
   let html = `<div class="row" style="padding:20px 0 12px"><div class="h1">${monthTitle(ym)}</div><div style="display:flex;gap:8px"><button class="btn" data-act="mprev" aria-label="Mois précédent">‹</button><button class="btn" data-act="mnext" aria-label="Mois suivant">›</button></div></div>
-  <div class="grid2"><div class="stat"><div class="k">PÉNIBILITÉ DU MOIS</div><div class="v acc">${pen} min</div><div class="s">${fini.length} journée(s) terminée(s)</div></div>
-  <div class="stat"><div class="k">MON COMPTEUR</div><div class="v">${solde} min</div><div class="s">${seuils}</div></div></div>
-  <div class="card"><div class="field"><label for="bex">Minutes BEX pour ${MOIS[m - 1]} (mail du 15)</label><input id="bex" type="number" inputmode="numeric" value="${esc(bex ?? '')}" data-act="bex" data-ym="${ym}" placeholder="min"></div>${ecart}
-  <div class="help">Compteur : solde BEX de ${st.soldeInit} min au ${s2d(st.soldeDate).toLocaleDateString('fr-CH')}, plus tes journées terminées depuis. ${dur(travail)} de travail ce mois.</div></div>
+  <div class="grid3"><div class="stat"><div class="k">JOURNÉES</div><div class="v">${days.length}</div></div><div class="stat"><div class="k">TRAVAIL</div><div class="v">${dur(pay.travail)}</div></div><div class="stat"><div class="k">20H–6H</div><div class="v">${dur(pay.nuit)}</div></div></div>
   <div class="card"><div class="cal">${cal}</div></div>`;
   html += `<div class="sec">JOURNÉES</div><div class="card list">`;
   html += days.length ? days.map((d) => {
-    const dt = s2d(d.date), hol = holiday(d.date), pm = penOf(d).total;
-    return `<button class="it" data-act="open" data-date="${d.date}"><div class="d"><small>${JOURS[dt.getDay()]}</small><b>${dt.getDate()}</b></div><div class="m">${fmt(d.priseDebut)} → ${fmt(d.priseFin)} · ${esc(d.type)}<small>${dur(d.travail)}${hol ? ' · ' + hol : ''}${done(d) ? '' : ' · à venir'}</small></div><div style="text-align:right"><div class="chips" style="justify-content:flex-end">${[...new Set(d.pieces.flatMap((p) => p.lignes))].map(chip).join('')}</div><small style="color:var(--accent);font-weight:700">${pm ? '+' + pm + ' min' : ''}</small></div></button>`;
+    const dt = s2d(d.date), hol = holiday(d.date);
+    return `<button class="it" data-act="open" data-date="${d.date}"><div class="d"><small>${JOURS[dt.getDay()]}</small><b>${dt.getDate()}</b></div><div class="m">${fmt(d.priseDebut)} → ${fmt(d.priseFin)} · ${esc(d.type)}<small>${dur(d.travail)}${hol ? ' · ' + hol : ''}${done(d) ? '' : ' · à venir'}</small></div><div class="chips" style="justify-content:flex-end">${[...new Set(d.pieces.flatMap((p) => p.lignes))].map(chip).join('')}</div></button>`;
   }).join('') : `<div class="help">Aucune journée importée pour ce mois.</div>`;
   return html + '</div>';
+}
+
+// ---------- Pénibilité : mois, BEX et compteur ----------
+const FACT = { cb: 'Conduite + battement', noc: 'Fin après 27h', rep: 'Repos < 12h', bat: 'Battements < 5 min', lig: 'Deux tranches même ligne' };
+const penMonth = (ym) => monthDays(ym).filter((d) => done(d) && d.date > S.settings.soldeDate).reduce((a, d) => a + penOf(d).total, 0);
+function compteur() {
+  const since = S.settings.soldeDate;
+  const months = [...new Set(sortedDates().filter((d) => d > since && done(S.days[d])).map((d) => d.slice(0, 7)).concat(Object.keys(S.bex).filter((m) => m > since.slice(0, 7))))];
+  const used = Object.values(S.usages).filter((u) => u.date > since).reduce((a, u) => a + (Number(u.min) || 0), 0);
+  const init = num('soldeInit');
+  const mine = init + months.reduce((a, m) => a + penMonth(m), 0) - used;
+  const bex = init + months.reduce((a, m) => a + (S.bex[m] !== undefined && S.bex[m] !== '' ? Number(S.bex[m]) : penMonth(m)), 0) - used;
+  return { mine, bex, used };
+}
+function viewPen() {
+  const ym = curMonth(), [y, m] = ym.split('-').map(Number);
+  const days = monthDays(ym).filter(done);
+  const tot = penMonth(ym);
+  const fact = {};
+  for (const d of days) if (d.date > S.settings.soldeDate) for (const it of penOf(d).items) { const k = FACT[it.k]; fact[k] = (fact[k] || 0) + it.min; }
+  const bex = S.bex[ym];
+  let ecart = '<div class="help">Saisis le chiffre du mail du BEX pour comparer.</div>';
+  if (bex !== undefined && bex !== '') {
+    const d = tot - Number(bex), tol = Math.round(tot * 0.05);
+    ecart = `<div class="help">${d === 0 ? 'Identique au BEX.' : `Écart ${d > 0 ? '+' : ''}${d} min (${d > 0 ? 'il te manque' : 'tu as en plus'} ${Math.abs(d)}). ${Math.abs(d) > tol ? `<b style="color:var(--accent)">Hors tolérance de 5 % (${tol} min) : à réclamer au BEX.</b>` : `Dans la tolérance de 5 % (${tol} min).`}`}</div>`;
+  }
+  const c = compteur();
+  const peut = [['Congé (dès 4h01 cumulées)', 241], ['Jour de congé de compensation', 482], ['Prime financière (min. 200)', 200]]
+    .map(([t, n]) => `<div class="l"><span>${t}</span><span style="color:${c.bex >= n ? 'var(--pauseText)' : 'var(--muted)'}">${c.bex >= n ? 'oui' : 'encore ' + (n - c.bex)}</span></div>`).join('')
+    + `<div class="l"><span>Valeur en prime si tout converti</span><span>${c.bex >= 200 ? 'CHF ' + c.bex + '.–' : '—'}</span></div>`;
+  const us = Object.entries(S.usages).sort((a, b) => b[1].date.localeCompare(a[1].date));
+  return `<div class="row" style="padding:20px 0 12px"><div class="h1">Pénibilité</div></div>
+  <div class="grid2"><div class="stat"><div class="k">SOLDE SELON LE BEX</div><div class="v acc">${c.bex} min</div><div class="s">chiffre BEX quand saisi, sinon mon calcul</div></div><div class="stat"><div class="k">SOLDE SELON MON CALCUL</div><div class="v">${c.mine} min</div><div class="s">depuis le ${s2d(S.settings.soldeDate).toLocaleDateString('fr-CH')} (${S.settings.soldeInit} min)</div></div></div>
+  <div class="sec">CE QUE TU PEUX DEMANDER</div><div class="card lines">${peut}</div>
+  <div class="sec">MINUTES UTILISÉES</div>
+  <div class="card"><div class="field"><label for="u-date">Date</label><input id="u-date" type="date" value="${d2s(new Date())}" style="width:160px"></div>
+  <div class="field"><label for="u-min">Minutes</label><input id="u-min" inputmode="numeric" placeholder="min"></div>
+  <div class="field"><label for="u-type">Type</label><select id="u-type" style="height:40px;border-radius:8px;border:1px solid #2A323D;background:var(--bg);color:var(--text);font:600 15px system-ui;padding:0 8px"><option>Congé</option><option>Jour de congé</option><option>Prime</option><option>Autre</option></select></div>
+  <div class="acts"><button class="btn accent" data-act="uadd">Enregistrer</button></div>
+  <div class="lines">${us.map(([id, u]) => `<div class="l"><span>${s2d(u.date).toLocaleDateString('fr-CH')} · ${esc(u.type)}</span><span>−${esc(u.min)} <button class="btn ghost" data-act="udel" data-id="${esc(id)}" aria-label="Supprimer" style="min-height:32px;padding:0 10px;margin-left:6px">✕</button></span></div>`).join('')}</div></div>
+  <div class="row" style="padding:18px 0 8px"><div class="h1" style="font-size:22px">${monthTitle(ym)}</div><div style="display:flex;gap:8px"><button class="btn" data-act="mprev" aria-label="Mois précédent">‹</button><button class="btn" data-act="mnext" aria-label="Mois suivant">›</button></div></div>
+  <div class="grid2"><div class="stat"><div class="k">MON CALCUL</div><div class="v acc">${tot} min</div><div class="s">${days.length} journée(s) terminée(s)</div></div><div class="stat"><div class="k">PAR FACTEUR</div><div class="s" style="padding-top:4px;line-height:1.5">${Object.entries(fact).map(([k, v]) => `${esc(k)} : ${v}`).join('<br>') || '—'}</div></div></div>
+  <div class="card"><div class="field"><label for="bex">Minutes BEX pour ${MOIS[m - 1]} (mail du 15)</label><input id="bex" type="number" inputmode="numeric" value="${esc(bex ?? '')}" data-act="bex" data-ym="${ym}" placeholder="min"></div>${ecart}</div>
+  <div class="card list">${days.map((d) => { const pm = penOf(d), dt = s2d(d.date); return `<button class="it" data-act="open" data-date="${d.date}"><div class="d"><small>${JOURS[dt.getDay()]}</small><b>${dt.getDate()}</b></div><div class="m">${pm.items.map((x) => esc(x.label)).join(' · ') || 'aucun facteur'}</div><b style="color:var(--accent)">${pm.total ? '+' + pm.total : '0'}</b></button>`; }).join('') || '<div class="help">Aucune journée terminée ce mois.</div>'}</div>`;
 }
 
 function money(v) { return v.toLocaleString('fr-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -437,6 +469,13 @@ document.addEventListener('click', (e) => {
   if (a === 'depadd') { depotList().push({ code: '', debut: '', fin: '' }); touch('_meta'); save(); render(); }
   if (a === 'depdel') { depotList().splice(Number(el.dataset.i), 1); touch('_meta'); save(); render(); }
   if (a === 'relpick') { relMap()[el.dataset.code] = el.dataset.v; touch('_meta'); save(); render(); toast(`${el.dataset.code} = ${el.dataset.v}`); }
+  if (a === 'uadd') {
+    const min = Number($('#u-min').value);
+    if (!min) { toast('Indique les minutes'); return; }
+    S.usages[String(Date.now())] = { date: $('#u-date').value || d2s(new Date()), min, type: $('#u-type').value };
+    touch('_meta'); save(); render(); toast('Enregistré');
+  }
+  if (a === 'udel') { delete S.usages[el.dataset.id]; touch('_meta'); save(); render(); }
   if (a === 'login') signIn().catch((err) => toast('Connexion impossible : ' + (err.code || err.message)));
   if (a === 'logout') signOut().then(render);
   if (a === 'bgdel') { localStorage.removeItem(BG_KEY); render(); }
@@ -490,6 +529,7 @@ $('#jsonInput').addEventListener('change', async (e) => {
     S.days = { ...S.days, ...data.days };
     for (const [d, r] of Object.entries(data.real || {})) S.real[d] = { ...(S.real[d] || {}), ...r };
     S.bex = { ...S.bex, ...(data.bex || {}) };
+    S.usages = { ...S.usages, ...(data.usages || {}) };
     for (const [d, r] of Object.entries(data.excl || {})) S.excl[d] = { ...(S.excl[d] || {}), ...r };
     if (data.settings) S.settings = { ...S.settings, ...data.settings };
     Object.keys(data.days).forEach(touch); touch('_meta');
@@ -515,7 +555,7 @@ setInterval(() => { if (ui.tab === 'jour' && !document.activeElement?.matches('i
 
 initSync(() => S, (inc) => {
   for (const [d, r] of Object.entries(inc.days)) { S.days[d] = r.day; S.real[d] = r.real || {}; S.excl[d] = r.excl || {}; S.upd[d] = r.upd || 0; }
-  if (inc.meta) { S.settings = { ...DEFAULT_SETTINGS, ...(inc.meta.settings || {}) }; S.bex = inc.meta.bex || {}; S.upd._meta = inc.meta.upd || 0; }
+  if (inc.meta) { S.settings = { ...DEFAULT_SETTINGS, ...(inc.meta.settings || {}) }; S.bex = inc.meta.bex || {}; S.usages = inc.meta.usages || {}; S.upd._meta = inc.meta.upd || 0; }
   save(); render();
 }, (st) => {
   if (st === 'synced' && syncState !== 'synced') toast('Sauvegarde en ligne à jour');

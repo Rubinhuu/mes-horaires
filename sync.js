@@ -79,7 +79,7 @@ async function flush(getState) {
   const S = getState(), batch = fb.fs.writeBatch(fb.db);
   let n = 0;
   for (const key of [...dirty]) {
-    if (key === '_meta') batch.set(metaRef(), { settings: clean(S.settings), bex: clean(S.bex), upd: S.upd._meta || Date.now() });
+    if (key === '_meta') batch.set(metaRef(), { settings: clean(S.settings), bex: clean(S.bex), usages: clean(S.usages), upd: S.upd._meta || Date.now() });
     else if (S.days[key]) batch.set(dayRef(key), { day: clean(S.days[key]), real: clean(S.real[key]), excl: clean(S.excl[key]), upd: S.upd[key] || Date.now() });
     else batch.delete(dayRef(key));
     dirty.delete(key);
