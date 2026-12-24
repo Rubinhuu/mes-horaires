@@ -200,7 +200,7 @@ function viewJour() {
     <div class="big"><div class="t">${fmt(day.priseDebut)}</div><div class="sub">prise à ${esc(day.pieces[0].lieuDebut)}<br>fin ${fmt(day.priseFin)} · ${dur(day.travail)} de travail</div></div>
     <div><div class="bar" aria-hidden="true">${bar}</div><div class="barlbl"><span>${fmt(day.priseDebut)}</span>${day.coupure ? `<span>coupure ${fmt(day.coupure.debut)}–${fmt(day.coupure.fin)}</span>` : ''}<span>${fmt(day.priseFin)}</span></div></div>
   </div></section>
-  <div class="daynav"><button class="btn ghost" data-act="prev" ${idx <= 0 ? 'disabled' : ''}>‹ Jour</button><button class="btn ghost" data-act="next" ${idx >= dates.length - 1 ? 'disabled' : ''}>Jour ›</button></div>`;
+  <div class="daynav"><button class="btn ghost" data-act="prev" ${idx <= 0 ? 'disabled' : ''}>‹ Jour</button><button class="btn accent" data-act="import">+ Importer PDF</button><button class="btn ghost" data-act="next" ${idx >= dates.length - 1 ? 'disabled' : ''}>Jour ›</button></div>`;
 
   day.pieces.forEach((p, pi) => {
     const key = `${day.date}-${pi}`;
