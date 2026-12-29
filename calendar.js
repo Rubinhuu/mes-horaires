@@ -57,6 +57,16 @@ async function removeOld(token, date) {
   return removed;
 }
 
+// Retire de l'agenda les événements d'une journée supprimée dans l'app
+export async function removeDay(token, date) {
+  let n = 0;
+  for (let pi = 0; pi < 4; pi++) {
+    const ev = await call(token, 'GET', `${API}/${eventId(date, pi)}`);
+    if (ev && ev.status !== 'cancelled') { await call(token, 'DELETE', `${API}/${eventId(date, pi)}`); n++; }
+  }
+  return n;
+}
+
 // Envoie une journée ; renvoie le nombre d'événements écrits
 export async function pushDay(token, day, rel) {
   let n = 0;

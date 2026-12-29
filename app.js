@@ -2,7 +2,7 @@ import { parseTimeCard, fmt } from './parser.js';
 import { LINE_COLORS } from './colors.js';
 import { RELEVES } from './releves.js';
 import { initSync, signIn, signOut, markDirty, syncConfigured, syncUser, calToken, calTokenExp, dropToken } from './sync.js';
-import { pushDay } from './calendar.js';
+import { pushDay, removeDay } from './calendar.js';
 
 // ---------- Données ----------
 const KEY = 'mesHoraires.v1';
@@ -23,7 +23,7 @@ let ui = { tab: 'jour', sel: null, month: null, open: {}, stops: {} };
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY)) || {};
-    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, acc: s.acc || {}, calPending: s.calPending || [], calErr: s.calErr || '', calOk: s.calOk || '', bex: s.bex || {}, usages: s.usages || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
+    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, acc: s.acc || {}, calPending: s.calPending || [], deleted: s.deleted || {}, calErr: s.calErr || '', calOk: s.calOk || '', bex: s.bex || {}, usages: s.usages || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
   } catch { return { days: {}, real: {}, excl: {}, acc: {}, calPending: [], bex: {}, usages: {}, upd: {}, settings: { ...DEFAULT_SETTINGS } }; }
 }
 function depotList() {
@@ -63,14 +63,15 @@ async function flushCal() {
   const token = calToken();
   if (!token) { render(); return; }
   calBusy = true; calBusySince = Date.now(); render();
-  let n = 0;
+  let n = 0, del = 0;
   try {
     while (S.calPending.length) {
       const date = S.calPending[0];
       if (S.days[date]) n += await pushDay(token, S.days[date], rel);
+      else del += await removeDay(token, date);
       S.calPending.shift(); save();
     }
-    if (n) toast(`${n} événement(s) dans l\u2019agenda, sans rappel`);
+    if (n || del) toast([n ? `${n} événement(s) dans l\u2019agenda, sans rappel` : '', del ? `${del} retiré(s) de l\u2019agenda` : ''].filter(Boolean).join(' · '));
     S.calErr = ''; S.calOk = `${new Date().toLocaleString('fr-CH')} : ${n} événement(s) envoyé(s)`; save();
   } catch (e) {
     console.error(e);
@@ -335,6 +336,7 @@ function viewJour() {
 
   html += `<div class="card"><div class="pen"><div><div class="lbl">PÉNIBILITÉ DU JOUR</div><div class="route">${pen.petits} battement(s) sous 5 min${pen.repos !== null ? ` · repos ${dur(pen.repos)}` : ''}</div></div><div class="v">${pen.total} min</div></div>
     <div class="lines">${pen.items.map((x) => `<div class="l"><span>${esc(x.label)}</span><span>+${x.min}</span></div>`).join('') || '<div class="help">Aucun facteur ce jour-là.</div>'}</div></div>`;
+  html += `<div class="acts" style="justify-content:center;padding:18px 0 4px"><button class="btn ghost" data-act="delday" data-date="${day.date}">Supprimer cette journée</button></div><div class="help" style="text-align:center;padding-top:0">Par exemple après un échange avec un collègue.</div>`;
   return html;
 }
 
@@ -513,7 +515,7 @@ async function importPdfs(files) {
     try {
       const days = await readPdf(f);
       if (!days.length) failed++;
-      for (const d of days) { S.days[d.date] = d; touch(d.date); added++; last = d.date; imported.push(d.date); }
+      for (const d of days) { S.days[d.date] = d; delete S.deleted[d.date]; touch(d.date); added++; last = d.date; imported.push(d.date); }
     } catch (e) { console.error(e); failed++; }
   }
   save();
@@ -539,6 +541,15 @@ document.addEventListener('click', (e) => {
   if (a === 'relpick') { relMap()[el.dataset.code] = el.dataset.v; touch('_meta'); save(); render(); toast(`${el.dataset.code} = ${el.dataset.v}`); }
   if (a === 'calon') { S.settings.calOn = !S.settings.calOn; touch('_meta'); save(); render(); }
   if (a === 'calsend') flushCal();
+  if (a === 'delday') {
+    const d = el.dataset.date, label = s2d(d).toLocaleDateString('fr-CH', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (!confirm(`Supprimer la journée du ${label} ?${S.settings.calOn ? '\nSes événements seront aussi retirés de l\u2019agenda.' : ''}`)) return;
+    delete S.days[d]; delete S.real[d]; delete S.excl[d]; delete S.acc[d];
+    S.deleted[d] = Date.now(); touch(d); save();
+    const rest = sortedDates(); ui.sel = rest.find((x) => x > d) || rest[rest.length - 1] || null;
+    toast('Journée supprimée'); render(); window.scrollTo(0, 0);
+    queueCal([d]);
+  }
   if (a === 'calall') queueCal(sortedDates().filter((d) => !done(S.days[d])));
   if (a === 'acc') {
     const date = el.dataset.date; S.acc[date] = S.acc[date] || {};

@@ -70,6 +70,7 @@ async function pullAndMerge(getState, applyRemote) {
   const incoming = { days: {}, meta: null };
   snap.forEach((d) => {
     const r = d.data(); remoteDates.add(d.id);
+    if ((S.deleted?.[d.id] || 0) >= (r.upd || 0)) { dirty.add(d.id); return; } // supprimée sur ce téléphone
     if (!S.days[d.id] || (r.upd || 0) > (S.upd[d.id] || 0)) incoming.days[d.id] = r;
     else if ((S.upd[d.id] || 0) > (r.upd || 0)) dirty.add(d.id);
   });
