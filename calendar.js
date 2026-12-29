@@ -37,9 +37,30 @@ async function call1(token, method, url, body) {
 const NO_REMINDERS = { useDefault: false, overrides: [] };
 const noReminder = (ev) => ev && ev.reminders && ev.reminders.useDefault === false && !(ev.reminders.overrides || []).length;
 
+// Titre d'une tranche, comme « 19 - 35 » ou « A - 7 »
+const TRANCHE = /^\s*[A-Za-z0-9]{1,3}\s*-\s*\d{1,3}\s*$/;
+const OURS = /^mh\d{8}p\d$/;
+
+// Supprime les anciens événements de tranche de ce jour qui ne viennent pas de l'app (ex. créés depuis des captures)
+async function removeOld(token, date) {
+  const [y, m, d] = date.split('-').map(Number);
+  const from = new Date(y, m - 1, d).toISOString(), to = new Date(y, m - 1, d + 1).toISOString();
+  const list = await call(token, 'GET', `${API}?singleEvents=true&maxResults=50&timeMin=${encodeURIComponent(from)}&timeMax=${encodeURIComponent(to)}`);
+  let removed = 0;
+  for (const ev of list?.items || []) {
+    const start = ev.start?.dateTime ? new Date(ev.start.dateTime) : null;
+    if (!start || start < new Date(from) || start >= new Date(to)) continue; // seulement ceux qui commencent ce jour-là
+    if (OURS.test(ev.id) || !TRANCHE.test(ev.summary || '')) continue;
+    await call(token, 'DELETE', `${API}/${ev.id}`);
+    removed++;
+  }
+  return removed;
+}
+
 // Envoie une journée ; renvoie le nombre d'événements écrits
 export async function pushDay(token, day, rel) {
   let n = 0;
+  await removeOld(token, day.date);
   for (let pi = 0; pi < day.pieces.length; pi++) {
     const p = day.pieces[pi], id = eventId(day.date, pi);
     const body = {
