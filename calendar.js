@@ -13,7 +13,12 @@ function localIso(date, min) {
   return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T${p(t.getHours())}:${p(t.getMinutes())}:00`;
 }
 
+// Une nouvelle tentative après une coupure réseau passagère
 async function call(token, method, url, body) {
+  try { return await call1(token, method, url, body); }
+  catch (e) { if (e.code !== 'network') throw e; await new Promise((r) => setTimeout(r, 1500)); return call1(token, method, url, body); }
+}
+async function call1(token, method, url, body) {
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 20000);
   let r;
   try {
