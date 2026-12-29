@@ -3,7 +3,7 @@
   --text: #E8ECF1; --accent: #F5B83D; --pause: #12261D; --pauseText: #86EFAC;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: transparent; color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
 main { max-width: 520px; margin: 0 auto; padding: 0 16px calc(96px + env(safe-area-inset-bottom)); }
 button { font: inherit; color: inherit; }
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); background: #0B0E12; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
@@ -27,7 +27,7 @@ button { font: inherit; color: inherit; }
 .btn.accent { background: var(--accent); color: #0E1116; }
 .btn.ghost { background: none; border: 1px solid var(--line); }
 
-.card { background: var(--card); border-radius: 16px; margin-bottom: 10px; overflow: hidden; }
+.card { background: rgba(22,27,34,.90); border-radius: 16px; margin-bottom: 10px; overflow: hidden; }
 .tr-head { width: 100%; border: 0; background: none; text-align: left; padding: 14px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .lbl { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .02em; }
@@ -89,3 +89,6 @@ button { font: inherit; color: inherit; }
 #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 700; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; z-index: 9; }
 #toast.on { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+
+html { background: #0E1116; }
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(180deg, rgba(14,17,22,.80) 0, rgba(14,17,22,.88) 30%, #0E1116 60%), url(plan-texture.jpg) center top / cover no-repeat; }
