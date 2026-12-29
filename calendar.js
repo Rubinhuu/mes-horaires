@@ -14,7 +14,15 @@ function localIso(date, min) {
 }
 
 async function call(token, method, url, body) {
-  const r = await fetch(url, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 20000);
+  let r;
+  try {
+    const headers = { Authorization: `Bearer ${token}` };
+    if (body) headers['Content-Type'] = 'application/json';
+    r = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: ctrl.signal, cache: 'no-store' });
+  } catch (err) {
+    const e = new Error(`${method} ${url.split('/events')[1] || 'événement'} : ${err.name === 'AbortError' ? 'pas de réponse de Google' : err.message}`); e.code = 'network'; throw e;
+  } finally { clearTimeout(timer); }
   if (r.status === 401) { const e = new Error('token'); e.code = 'token'; throw e; }
   if (r.status === 404 || r.status === 410) return null;
   if (!r.ok) { const e = new Error(`Agenda ${r.status} : ${(await r.text()).slice(0, 200)}`); e.code = 'api'; throw e; }
@@ -37,8 +45,10 @@ export async function pushDay(token, day, rel) {
       reminders: NO_REMINDERS,
       status: 'confirmed'
     };
-    let ev = await call(token, 'PUT', `${API}/${id}`, body);
-    if (!ev) ev = await call(token, 'POST', API, { id, ...body });
+    // Mise à jour si l'événement existe déjà, sinon création (GET / PATCH / POST uniquement)
+    const existing = await call(token, 'GET', `${API}/${id}`);
+    if (existing) await call(token, 'PATCH', `${API}/${id}`, body);
+    else await call(token, 'POST', API, { id, ...body });
     // Vérification : relecture de l'événement, et correction si un rappel y figure
     const check = await call(token, 'GET', `${API}/${id}`);
     if (!noReminder(check)) await call(token, 'PATCH', `${API}/${id}`, { reminders: NO_REMINDERS });

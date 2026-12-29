@@ -51,17 +51,18 @@ function suggest(nom, seg) {
 const known = (code) => !!relMap()[code] || !!depotOf(code);
 const depotOf = (code) => { const c = String(relMap()[code] || code || '').toUpperCase(); return depotList().find((d) => d.code.toUpperCase() === c) || null; };
 // ---------- Agenda ----------
-let calBusy = false;
+let calBusy = false, calBusySince = 0;
 function queueCal(dates) {
   if (!S.settings.calOn) return;
   S.calPending = [...new Set([...(S.calPending || []), ...dates])].sort();
   save(); flushCal();
 }
 async function flushCal() {
-  if (calBusy || !S.settings.calOn || !S.calPending.length) return;
+  if (calBusy && Date.now() - calBusySince < 90000) return;
+  if (!S.settings.calOn || !S.calPending.length) return;
   const token = calToken();
   if (!token) { render(); return; }
-  calBusy = true;
+  calBusy = true; calBusySince = Date.now(); render();
   let n = 0;
   try {
     while (S.calPending.length) {
@@ -81,7 +82,8 @@ async function flushCal() {
 }
 function calBanner() {
   if (!S.settings.calOn || !S.calPending.length) return '';
-  return `<div class="card"><div class="help">${S.calPending.length} journée(s) en attente pour ton agenda.${calToken() ? ' Envoi en cours…' : ' Google limite l\u2019accès à l\u2019agenda à environ 1 heure : touche le bouton pour le renouveler et envoyer.'}</div>${calToken() ? '' : '<div class="acts" style="padding-top:0"><button class="btn accent" data-act="login">Envoyer à l\u2019agenda</button></div>'}${S.calErr ? `<div class="help" style="color:var(--accent)">Dernière erreur ${esc(S.calErr)}</div>` : ''}</div>`;
+  const busy = calBusy && Date.now() - calBusySince < 90000;
+  return `<div class="card"><div class="help">${S.calPending.length} journée(s) en attente pour ton agenda.${busy ? ' Envoi en cours…' : calToken() ? '' : ' Google limite l\u2019accès à l\u2019agenda à environ 1 heure : le bouton le renouvelle puis envoie.'}</div>${busy ? '' : `<div class="acts" style="padding-top:0"><button class="btn accent" data-act="${calToken() ? 'calsend' : 'login'}">Envoyer à l\u2019agenda</button></div>`}${S.calErr ? `<div class="help" style="color:var(--accent)">Dernière erreur ${esc(S.calErr)}</div>` : ''}</div>`;
 }
 function touch(key) { S.upd[key] = Date.now(); markDirty(key, () => S); }
 let syncState = '';
@@ -536,6 +538,7 @@ document.addEventListener('click', (e) => {
   if (a === 'depdel') { depotList().splice(Number(el.dataset.i), 1); touch('_meta'); save(); render(); }
   if (a === 'relpick') { relMap()[el.dataset.code] = el.dataset.v; touch('_meta'); save(); render(); toast(`${el.dataset.code} = ${el.dataset.v}`); }
   if (a === 'calon') { S.settings.calOn = !S.settings.calOn; touch('_meta'); save(); render(); }
+  if (a === 'calsend') flushCal();
   if (a === 'calall') queueCal(sortedDates().filter((d) => !done(S.days[d])));
   if (a === 'acc') {
     const date = el.dataset.date; S.acc[date] = S.acc[date] || {};
