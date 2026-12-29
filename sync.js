@@ -43,6 +43,7 @@ function keepToken(result) {
 export function calToken() {
   try { const v = JSON.parse(localStorage.getItem(TOKEN_KEY)); return v && v.exp > Date.now() ? v.t : null; } catch { return null; }
 }
+export function calTokenExp() { try { const v = JSON.parse(localStorage.getItem(TOKEN_KEY)); return v ? v.exp : 0; } catch { return 0; } }
 export function dropToken() { try { localStorage.removeItem(TOKEN_KEY); } catch {} }
 
 export async function signIn() {

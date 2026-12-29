@@ -1,7 +1,7 @@
 import { parseTimeCard, fmt } from './parser.js';
 import { LINE_COLORS } from './colors.js';
 import { RELEVES } from './releves.js';
-import { initSync, signIn, signOut, markDirty, syncConfigured, syncUser, calToken, dropToken } from './sync.js';
+import { initSync, signIn, signOut, markDirty, syncConfigured, syncUser, calToken, calTokenExp, dropToken } from './sync.js';
 import { pushDay } from './calendar.js';
 
 // ---------- Données ----------
@@ -469,7 +469,7 @@ function viewReglages() {
   <div class="sec">AGENDA GOOGLE</div>
   <div class="card"><div class="field"><label>Créer les événements à l\u2019import du PDF</label><button class="btn ${st.calOn ? 'accent' : 'ghost'}" data-act="calon" aria-pressed="${!!st.calOn}">${st.calOn ? 'Activé' : 'Désactivé'}</button></div>
   <div class="help">Dans l\u2019agenda principal du compte connecté${syncUser() ? ` (<b>${esc(syncUser().email)}</b>)` : ''}. Une tranche = un événement « 19 - 35 », lieu « CL / DJ », sans aucun rappel. Une journée réimportée met ses événements à jour.</div>
-  ${st.calOn ? `<div class="acts"><button class="btn" data-act="calall">Envoyer les journées à venir</button>${calToken() ? '' : '<button class="btn ghost" data-act="login">Autoriser l\u2019agenda</button>'}</div>` : ''}${calBanner()}${st.calOn && (S.calOk || S.calErr) ? `<div class="help">${S.calOk ? `Dernier envoi ${esc(S.calOk)}.` : ''} ${S.calErr && !S.calPending.length ? `Dernière erreur ${esc(S.calErr)}` : ''}</div>` : ''}</div>
+  ${st.calOn ? `<div class="acts"><button class="btn" data-act="calall">Envoyer les journées à venir</button>${calToken() ? '' : '<button class="btn ghost" data-act="login">Autoriser l\u2019agenda</button>'}</div>` : ''}${st.calOn ? `<div class="help">Accès agenda : ${calToken() ? `actif jusqu\u2019à ${new Date(calTokenExp()).toLocaleTimeString('fr-CH', { hour: '2-digit', minute: '2-digit' })}` : calTokenExp() ? 'expiré' : 'jamais obtenu'} · ${S.calPending.length} journée(s) en attente</div>` : ''}${calBanner()}${st.calOn && (S.calOk || S.calErr) ? `<div class="help">${S.calOk ? `Dernier envoi ${esc(S.calOk)}.` : ''} ${S.calErr && !S.calPending.length ? `Dernière erreur ${esc(S.calErr)}` : ''}</div>` : ''}</div>
   <div class="sec">FOND DE L\u2019ÉCRAN JOURNÉE</div>
   <div class="card"><div class="acts"><button class="btn" data-act="bg">Choisir une image</button>${localStorage.getItem(BG_KEY) ? '<button class="btn ghost" data-act="bgdel">Retirer</button>' : ''}</div><div class="help">Par exemple le plan du réseau, affiché atténué derrière l\u2019heure.</div></div>
   <div class="sec">PÉNIBILITÉ</div>
