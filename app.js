@@ -23,7 +23,7 @@ let ui = { tab: 'jour', sel: null, month: null, open: {}, stops: {} };
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY)) || {};
-    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, acc: s.acc || {}, calPending: s.calPending || [], bex: s.bex || {}, usages: s.usages || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
+    return { days: s.days || {}, real: s.real || {}, excl: s.excl || {}, acc: s.acc || {}, calPending: s.calPending || [], calErr: s.calErr || '', calOk: s.calOk || '', bex: s.bex || {}, usages: s.usages || {}, upd: s.upd || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
   } catch { return { days: {}, real: {}, excl: {}, acc: {}, calPending: [], bex: {}, usages: {}, upd: {}, settings: { ...DEFAULT_SETTINGS } }; }
 }
 function depotList() {
@@ -70,8 +70,10 @@ async function flushCal() {
       S.calPending.shift(); save();
     }
     if (n) toast(`${n} événement(s) dans l\u2019agenda, sans rappel`);
+    S.calErr = ''; S.calOk = `${new Date().toLocaleString('fr-CH')} : ${n} événement(s) envoyé(s)`; save();
   } catch (e) {
     console.error(e);
+    S.calErr = `${new Date().toLocaleString('fr-CH')} : ${e.code === 'token' ? 'accès agenda expiré' : e.message}`; save();
     if (e.code === 'token') { dropToken(); toast('Reconnecte-toi pour l\u2019agenda'); }
     else toast(e.message.includes('403') ? 'Agenda refusé : vérifie le réglage Google Cloud' : 'Agenda : ' + e.message);
   }
@@ -79,7 +81,7 @@ async function flushCal() {
 }
 function calBanner() {
   if (!S.settings.calOn || !S.calPending.length) return '';
-  return `<div class="card"><div class="help">${S.calPending.length} journée(s) à envoyer à ton agenda.${calToken() ? ' Envoi en cours…' : ' Google demande de te reconnecter (l\u2019accès à l\u2019agenda dure environ 1 heure).'}</div>${calToken() ? '' : '<div class="acts" style="padding-top:0"><button class="btn accent" data-act="login">Se reconnecter</button></div>'}</div>`;
+  return `<div class="card"><div class="help">${S.calPending.length} journée(s) en attente pour ton agenda.${calToken() ? ' Envoi en cours…' : ' Google limite l\u2019accès à l\u2019agenda à environ 1 heure : touche le bouton pour le renouveler et envoyer.'}</div>${calToken() ? '' : '<div class="acts" style="padding-top:0"><button class="btn accent" data-act="login">Envoyer à l\u2019agenda</button></div>'}${S.calErr ? `<div class="help" style="color:var(--accent)">Dernière erreur ${esc(S.calErr)}</div>` : ''}</div>`;
 }
 function touch(key) { S.upd[key] = Date.now(); markDirty(key, () => S); }
 let syncState = '';
@@ -268,14 +270,13 @@ function viewJour() {
 
   const pen = penOf(day);
   const dates = sortedDates(), idx = dates.indexOf(day.date);
-  let html = `<section class="hero">${bg ? `<div class="bgimg" style="background-image:url('${bg}')"></div><div class="shade"></div>` : ''}<div class="in">
+  let html = calBanner() + `<section class="hero">${bg ? `<div class="bgimg" style="background-image:url('${bg}')"></div><div class="shade"></div>` : ''}<div class="in">
     <div class="top"><span>${JOURS[dt.getDay()]} ${dt.getDate()} ${MOIS_C[dt.getMonth()]} · ${esc(day.type)}${hol ? ' · FÉRIÉ' : ''}</span><span class="count">${countdown(day)}</span></div>
     <div class="big"><div class="t">${fmt(day.priseDebut)}</div><div class="sub">prise à ${esc(rel(day.pieces[0].lieuDebut))}<br>fin ${fmt(day.priseFin)} · ${dur(day.travail)} de travail</div></div>
     <div><div class="bar" aria-hidden="true">${bar}</div><div class="barlbl"><span>${fmt(day.priseDebut)}</span>${day.coupure ? `<span>coupure ${fmt(day.coupure.debut)}–${fmt(day.coupure.fin)}</span>` : ''}<span>${fmt(day.priseFin)}</span></div></div>
   </div></section>
   <div class="daynav"><button class="btn ghost" data-act="prev" ${idx <= 0 ? 'disabled' : ''}>‹ Jour</button><button class="btn accent" data-act="import">+ Importer PDF</button><button class="btn ghost" data-act="next" ${idx >= dates.length - 1 ? 'disabled' : ''}>Jour ›</button></div>`;
 
-  html += calBanner();
   const unknown = [];
   day.pieces.forEach((p) => {
     if (!known(p.lieuDebut)) unknown.push([p.lieuDebut, p.segments[0]?.de || '', p.segments[0]]);
@@ -468,7 +469,7 @@ function viewReglages() {
   <div class="sec">AGENDA GOOGLE</div>
   <div class="card"><div class="field"><label>Créer les événements à l\u2019import du PDF</label><button class="btn ${st.calOn ? 'accent' : 'ghost'}" data-act="calon" aria-pressed="${!!st.calOn}">${st.calOn ? 'Activé' : 'Désactivé'}</button></div>
   <div class="help">Dans l\u2019agenda principal du compte connecté${syncUser() ? ` (<b>${esc(syncUser().email)}</b>)` : ''}. Une tranche = un événement « 19 - 35 », lieu « CL / DJ », sans aucun rappel. Une journée réimportée met ses événements à jour.</div>
-  ${st.calOn ? `<div class="acts"><button class="btn" data-act="calall">Envoyer les journées à venir</button>${calToken() ? '' : '<button class="btn ghost" data-act="login">Autoriser l\u2019agenda</button>'}</div>` : ''}${calBanner()}</div>
+  ${st.calOn ? `<div class="acts"><button class="btn" data-act="calall">Envoyer les journées à venir</button>${calToken() ? '' : '<button class="btn ghost" data-act="login">Autoriser l\u2019agenda</button>'}</div>` : ''}${calBanner()}${st.calOn && (S.calOk || S.calErr) ? `<div class="help">${S.calOk ? `Dernier envoi ${esc(S.calOk)}.` : ''} ${S.calErr && !S.calPending.length ? `Dernière erreur ${esc(S.calErr)}` : ''}</div>` : ''}</div>
   <div class="sec">FOND DE L\u2019ÉCRAN JOURNÉE</div>
   <div class="card"><div class="acts"><button class="btn" data-act="bg">Choisir une image</button>${localStorage.getItem(BG_KEY) ? '<button class="btn ghost" data-act="bgdel">Retirer</button>' : ''}</div><div class="help">Par exemple le plan du réseau, affiché atténué derrière l\u2019heure.</div></div>
   <div class="sec">PÉNIBILITÉ</div>
@@ -515,7 +516,8 @@ async function importPdfs(files) {
   }
   save();
   if (last) { ui.sel = last; ui.month = last.slice(0, 7); ui.tab = 'jour'; }
-  toast(added ? `${added} journée(s) importée(s)${failed ? `, ${failed} fichier(s) non lu(s)` : ''}` : 'Aucune journée trouvée dans ce PDF');
+  const calNote = !added ? '' : !S.settings.calOn ? ' · agenda désactivé (Réglages)' : !calToken() ? ' · touche « Envoyer à l\u2019agenda »' : '';
+  toast(added ? `${added} journée(s) importée(s)${failed ? `, ${failed} fichier(s) non lu(s)` : ''}${calNote}` : 'Aucune journée trouvée dans ce PDF');
   render();
   queueCal(imported);
 }
