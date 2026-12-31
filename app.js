@@ -130,6 +130,24 @@ const r05 = (v) => Math.round(v * 20) / 20;
 const sortedDates = () => Object.keys(S.days).sort();
 const startOf = (day) => s2d(day.date).getTime() + day.priseDebut * 60000;
 const endOf = (day) => s2d(day.date).getTime() + day.priseFin * 60000;
+// Battements regroupés : un HLP court entre deux battements fait un seul battement (avant + après)
+function battGroups(day, pi) {
+  const p = day.pieces[pi], gs = [];
+  p.battements.forEach((b, bi) => {
+    const prev = gs[gs.length - 1], hlp = p.segments[b.apres];
+    const join = b.apresHlp && prev && hlp && (hlp.fin - hlp.debut) <= 10 && p.battements[prev.bis[prev.bis.length - 1]].apres === b.apres - 1;
+    if (join) { prev.bis.push(bi); prev.apres = b.apres; prev.lieu = b.lieu; prev.parts.push(b.pdf); }
+    else gs.push({ bis: [bi], apres: b.apres, lieu: b.lieu, parts: [b.pdf], apresHlp: b.apresHlp });
+  });
+  for (const g of gs) {
+    g.pdf = g.parts.reduce((a, x) => a + x, 0);
+    g.key = g.bis.length > 1 ? `${pi}-g${g.bis[0]}` : `${pi}-${g.bis[0]}`;
+    const v = S.real[day.date]?.[g.key];
+    g.real = v === undefined || v === '' ? null : Number(v);
+    g.val = g.real ?? g.bis.reduce((a, bi) => a + (realOf(day.date, pi, bi) ?? p.battements[bi].pdf), 0);
+  }
+  return gs;
+}
 const realOf = (date, pi, bi) => { const v = S.real[date]?.[`${pi}-${bi}`]; return v === undefined || v === '' ? null : Number(v); };
 
 function overlap(a, b, c, d) { return Math.max(0, Math.min(b, d) - Math.max(a, c)); }
@@ -196,7 +214,7 @@ function penOf(day) {
     const min = cb > 270 ? 8 : cb > 255 ? 8 : cb > 240 ? 4 : 0;
     if (min) items.push({ id: 'cb' + pi, k: 'cb', label: `Tranche ${pi + 1} : conduite + battement ${dur(cb)}`, min });
     const battPdf = p.battements.reduce((a, b) => a + b.pdf, 0);
-    const battReal = p.battements.reduce((a, b, bi) => a + (realOf(day.date, pi, bi) ?? b.pdf), 0);
+    const battReal = battGroups(day, pi).reduce((a, g) => a + g.val, 0);
     return { cb, excl, battPdf, battReal, ligne: mainLine(p, day.date, pi), auto: mainLine(p) };
   });
   const fin = Math.max(...ps.map((p) => p.fin));
@@ -208,7 +226,7 @@ function penOf(day) {
     if (repos < 720) items.push({ id: 'rep', k: 'rep', label: `Repos ${dur(repos)} depuis la veille (< 12h)`, min: 10 });
   }
   let petits = 0;
-  ps.forEach((p, pi) => p.battements.forEach((b, bi) => { if ((realOf(day.date, pi, bi) ?? b.pdf) < 5) petits++; }));
+  ps.forEach((p, pi) => battGroups(day, pi).forEach((g) => { if (g.val < 5) petits++; }));
   if (petits > 2) items.push({ id: 'bat', k: 'bat', label: `${petits} battements sous 5 min`, min: 6 });
   const cnt = {};
   pieces.forEach((x) => { if (x.ligne) cnt[x.ligne] = (cnt[x.ligne] || 0) + 1; });
@@ -317,6 +335,7 @@ function viewJour() {
     if (open) {
       html += '<div class="detail">';
       const notes = new Set();
+      const groups = battGroups(day, pi);
       p.segments.forEach((sg, si) => {
         const sk = `${key}-${si}`;
         sg.stops.forEach((st) => st.note && [...st.note].forEach((n) => notes.add(n)));
@@ -324,11 +343,11 @@ function viewJour() {
         if (ui.stops[sk]) {
           html += `<div class="stops">${sg.stops.map((st) => `<div><span>${esc(st.nom)}${st.note ? ` <span class="n">(${esc(st.note)})</span>` : ''}</span><span>${fmt(st.heure)}</span></div>`).join('')}<div><span>Course ${esc(sg.course)}</span><span></span></div></div>`;
         }
-        p.battements.forEach((b, bi) => {
-          if (b.apres !== si) return;
-          const r = realOf(day.date, pi, bi), id = `b-${day.date}-${pi}-${bi}`;
-          html += `<div class="batt"><div class="txt">Battement · ${esc(b.lieu)}${b.apresHlp ? ' (après HLP)' : ''}<br><b>PDF ${b.pdf} min</b></div>
-            <label for="${id}">réel</label><input id="${id}" type="number" inputmode="numeric" min="0" placeholder="${b.pdf}" value="${r ?? ''}" class="${r !== null && r !== b.pdf ? 'chg' : ''}" data-act="real" data-date="${day.date}" data-k="${pi}-${bi}"></div>`;
+        groups.forEach((g) => {
+          if (g.apres !== si) return;
+          const many = g.bis.length > 1, r = many ? g.real : realOf(day.date, pi, g.bis[0]), id = `b-${day.date}-${g.key}`, ph = many ? g.val : g.pdf;
+          html += `<div class="batt"><div class="txt">Battement · ${esc(g.lieu)}${many ? ' (avec HLP)' : g.apresHlp ? ' (après HLP)' : ''}<br><b>PDF ${many ? g.parts.join(' + ') + ' = ' : ''}${g.pdf} min</b></div>
+            <label for="${id}">réel</label><input id="${id}" type="number" inputmode="numeric" min="0" placeholder="${ph}" value="${r ?? ''}" class="${r !== null && r !== g.pdf ? 'chg' : ''}" data-act="real" data-date="${day.date}" data-k="${g.key}"></div>`;
         });
       });
       html += `<div class="batt"><div class="txt">Conduite + battement · ${dur(pen.pieces[pi].cb)}<br><b>${fmt(p.debut)}–${fmt(p.fin)}, moins les minutes à exclure</b></div><label for="x-${key}">exclure</label><input id="x-${key}" type="number" inputmode="numeric" min="0" placeholder="${pen.pieces[pi].excl}" value="${esc(S.excl[day.date]?.[pi] ?? '')}" data-act="excl" data-date="${day.date}" data-k="${pi}"></div>`;
