@@ -163,10 +163,16 @@ function payOf(day) {
   return { travail, nuit, nuitH, repas, sam, dim };
 }
 
-// Ligne principale d'une pièce : celle où l'on roule le plus longtemps
-function mainLine(p) {
+// Lignes roulées dans une pièce
+const linesOf = (p) => [...new Set(p.segments.map((sg) => sg.ligne).filter(Boolean))];
+// Ligne principale d'une pièce : choix manuel, sinon la ligne de la voiture (« 6 - 21 » → 6), sinon la plus roulée
+function mainLine(p, date, pi) {
+  const fix = date !== undefined ? S.excl[date]?.['l' + pi] : undefined;
+  if (fix) return fix === '-' ? null : fix;
   const t = {};
   for (const sg of p.segments) if (sg.ligne) t[sg.ligne] = (t[sg.ligne] || 0) + (sg.fin - sg.debut);
+  const v = String(p.voiture || '').split('-')[0].trim();
+  if (v && t[v] !== undefined) return v;
   return Object.keys(t).sort((a, b) => t[b] - t[a])[0] || null;
 }
 
@@ -188,27 +194,30 @@ function penOf(day) {
     const excl = exclOf(day, pi);
     const cb = p.fin - p.debut - excl;
     const min = cb > 270 ? 8 : cb > 255 ? 8 : cb > 240 ? 4 : 0;
-    if (min) items.push({ k: 'cb', label: `Tranche ${pi + 1} : conduite + battement ${dur(cb)}`, min });
+    if (min) items.push({ id: 'cb' + pi, k: 'cb', label: `Tranche ${pi + 1} : conduite + battement ${dur(cb)}`, min });
     const battPdf = p.battements.reduce((a, b) => a + b.pdf, 0);
     const battReal = p.battements.reduce((a, b, bi) => a + (realOf(day.date, pi, bi) ?? b.pdf), 0);
-    return { cb, excl, battPdf, battReal, ligne: mainLine(p) };
+    return { cb, excl, battPdf, battReal, ligne: mainLine(p, day.date, pi), auto: mainLine(p) };
   });
   const fin = Math.max(...ps.map((p) => p.fin));
-  if (fin > 1620) items.push({ k: 'noc', label: `Fin après 27h00 (${fmt(fin)})`, min: 10 });
+  if (fin > 1620) items.push({ id: 'noc', k: 'noc', label: `Fin après 27h00 (${fmt(fin)})`, min: 10 });
   const prev = S.days[addDays(day.date, -1)];
   let repos = null;
   if (prev) {
     repos = 1440 + ps[0].debut - Math.max(...prev.pieces.map((p) => p.fin));
-    if (repos < 720) items.push({ k: 'rep', label: `Repos ${dur(repos)} depuis la veille (< 12h)`, min: 10 });
+    if (repos < 720) items.push({ id: 'rep', k: 'rep', label: `Repos ${dur(repos)} depuis la veille (< 12h)`, min: 10 });
   }
   let petits = 0;
   ps.forEach((p, pi) => p.battements.forEach((b, bi) => { if ((realOf(day.date, pi, bi) ?? b.pdf) < 5) petits++; }));
-  if (petits > 2) items.push({ k: 'bat', label: `${petits} battements sous 5 min`, min: 6 });
+  if (petits > 2) items.push({ id: 'bat', k: 'bat', label: `${petits} battements sous 5 min`, min: 6 });
   const cnt = {};
   pieces.forEach((x) => { if (x.ligne) cnt[x.ligne] = (cnt[x.ligne] || 0) + 1; });
   const dup = Object.keys(cnt).filter((l) => cnt[l] > 1);
-  if (dup.length) items.push({ k: 'lig', label: `Deux tranches sur la ligne ${dup.join(', ')}`, min: 5 });
-  return { pieces, items, total: items.reduce((a, x) => a + x.min, 0), petits, repos };
+  if (dup.length) items.push({ id: 'lig', k: 'lig', label: `Deux tranches sur la ligne ${dup.join(', ')}`, min: 5 });
+  const off = S.excl[day.date]?.off || [];
+  const all = items.map((x) => ({ ...x, off: off.includes(x.id) }));
+  const kept = all.filter((x) => !x.off);
+  return { pieces, items: kept, all, total: kept.reduce((a, x) => a + x.min, 0), petits, repos };
 }
 
 function nextDay() {
@@ -335,7 +344,8 @@ function viewJour() {
   });
 
   html += `<div class="card"><div class="pen"><div><div class="lbl">PÉNIBILITÉ DU JOUR</div><div class="route">${pen.petits} battement(s) sous 5 min${pen.repos !== null ? ` · repos ${dur(pen.repos)}` : ''}</div></div><div class="v">${pen.total} min</div></div>
-    <div class="lines">${pen.items.map((x) => `<div class="l"><span>${esc(x.label)}</span><span>+${x.min}</span></div>`).join('') || '<div class="help">Aucun facteur ce jour-là.</div>'}</div></div>`;
+    <div class="lines">${pen.all.map((x) => `<div class="l"${x.off ? ' style="opacity:.55"' : ''}><span${x.off ? ' style="text-decoration:line-through"' : ''}>${esc(x.label)}</span><span style="display:flex;gap:10px;align-items:center"><span>+${x.off ? 0 : x.min}</span><button class="btn ghost" style="height:32px;padding:0 10px;font-size:13px" data-act="penoff" data-date="${day.date}" data-id="${x.id}">${x.off ? 'Compter' : 'Ignorer'}</button></span></div>`).join('') || '<div class="help">Aucun facteur ce jour-là.</div>'}</div>
+    ${day.pieces.length > 1 ? `<div class="lines">${day.pieces.map((p, pi) => { const ls = linesOf(p), cur = S.excl[day.date]?.['l' + pi] || ''; return `<div class="l"><label for="pl-${pi}">Ligne principale tranche ${pi + 1}</label><select id="pl-${pi}" data-act="penline" data-date="${day.date}" data-k="${pi}" style="height:36px;border-radius:8px;border:1px solid #2A323D;background:var(--bg);color:var(--text);font:600 14px system-ui;padding:0 6px"><option value="">Auto (${esc(pen.pieces[pi].auto || '—')})</option>${ls.map((l) => `<option value="${esc(l)}"${cur === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}<option value="-"${cur === '-' ? ' selected' : ''}>Aucune</option></select></div>`; }).join('')}</div>` : ''}</div>`;
   html += `<div class="acts" style="justify-content:center;padding:18px 0 4px"><button class="btn ghost" data-act="delday" data-date="${day.date}">Supprimer cette journée</button></div><div class="help" style="text-align:center;padding-top:0">Par exemple après un échange avec un collègue.</div>`;
   return html;
 }
@@ -567,6 +577,12 @@ document.addEventListener('click', (e) => {
   if (a === 'logout') signOut().then(render);
   if (a === 'bgdel') { localStorage.removeItem(BG_KEY); render(); }
   if (a === 'prev' || a === 'next') { const i = dates.indexOf(ui.sel) + (a === 'next' ? 1 : -1); if (dates[i]) ui.sel = dates[i]; render(); }
+  if (a === 'penoff') {
+    const date = el.dataset.date, id = el.dataset.id; S.excl[date] = S.excl[date] || {};
+    const off = new Set(S.excl[date].off || []); off.has(id) ? off.delete(id) : off.add(id);
+    if (off.size) S.excl[date].off = [...off]; else delete S.excl[date].off;
+    touch(date); save(); render(); return;
+  }
   if (a === 'toggle') { const k = el.dataset.k; const pi = Number(k.split('-').pop()); ui.open[k] = !(ui.open[k] ?? pi === 0); render(); }
   if (a === 'stops') { ui.stops[el.dataset.k] = !ui.stops[el.dataset.k]; render(); }
   if (a === 'open') { ui.sel = el.dataset.date; ui.tab = 'jour'; render(); window.scrollTo(0, 0); }
@@ -597,6 +613,11 @@ document.addEventListener('change', (e) => {
     const d = depotList()[Number(el.dataset.i)], f = el.dataset.f;
     d[f] = f === 'code' ? el.value.trim().toUpperCase() : (el.value === '' ? '' : Number(el.value));
     touch('_meta'); save();
+  }
+  if (el.dataset.act === 'penline') {
+    const date = el.dataset.date; S.excl[date] = S.excl[date] || {};
+    if (el.value === '') delete S.excl[date]['l' + el.dataset.k]; else S.excl[date]['l' + el.dataset.k] = el.value;
+    touch(date); save(); render();
   }
   if (el.dataset.act === 'excl') {
     const date = el.dataset.date; S.excl[date] = S.excl[date] || {};
