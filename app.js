@@ -200,9 +200,8 @@ function exclOf(day, pi) {
   const p = day.pieces[pi];
   let x = 0;
   const a = depotOf(p.lieuDebut), b = depotOf(p.lieuFin);
-  if (!b) return 0; // tranche qui finit en ligne : rien à exclure
-  if (a) x += Number(a.debut) || 0;
-  x += Number(b.fin) || 0;
+  if (a) x += Number(a.debut) || 0; // sortie du dépôt
+  if (b) x += Number(b.fin) || 0;   // rentrée au dépôt (rien si la tranche finit en ligne)
   return x;
 }
 
@@ -508,7 +507,7 @@ function viewReglages() {
   <div class="card"><div class="acts"><button class="btn" data-act="bg">Choisir une image</button>${localStorage.getItem(BG_KEY) ? '<button class="btn ghost" data-act="bgdel">Retirer</button>' : ''}</div><div class="help">Par exemple le plan du réseau, affiché atténué derrière l\u2019heure.</div></div>
   <div class="sec">PÉNIBILITÉ</div>
   <div class="card">${f('soldeInit', 'Solde BEX de départ (min)', 'min', 'numeric')}<div class="field"><label for="s-soldeDate">Arrêté au</label><input id="s-soldeDate" type="date" value="${esc(st.soldeDate)}" data-act="set" data-k="soldeDate" style="width:150px"></div></div><div class="sec">DÉPÔTS · MINUTES À EXCLURE</div><div class="card"><div class="field" style="padding-top:12px;padding-bottom:4px;border:0"><span style="flex:1"></span><span class="lbl" style="width:70px;text-align:center">DÉPÔT</span><span class="lbl" style="width:72px;text-align:center">DÉBUT</span><span class="lbl" style="width:72px;text-align:center">FIN</span><span style="width:44px"></span></div>${depotList().map((d, i) => `<div class="field"><span style="flex:1"></span><input aria-label="Code du dépôt" value="${esc(d.code)}" data-act="dep" data-i="${i}" data-f="code" style="width:70px;text-align:center"><input aria-label="Minutes à exclure en début de tranche" inputmode="numeric" value="${esc(d.debut)}" placeholder="début" data-act="dep" data-i="${i}" data-f="debut" style="width:72px"><input aria-label="Minutes à exclure en fin de tranche" inputmode="numeric" value="${esc(d.fin)}" placeholder="fin" data-act="dep" data-i="${i}" data-f="fin" style="width:72px"><button class="btn ghost" data-act="depdel" data-i="${i}" aria-label="Retirer ${esc(d.code)}">✕</button></div>`).join('')}<div class="acts"><button class="btn" data-act="depadd">+ Ajouter un dépôt</button></div>
-  <div class="help">Début : minutes retirées quand une tranche part de ce dépôt. Fin : quand elle rentre à ce dépôt. Une tranche qui finit en ligne (Cornavin, Bel-Air…) n'a rien à exclure, même si elle est partie d'un dépôt. La rentrée dépôt n'apparaît que pour les tranches qui finissent à un de ces dépôts.</div></div><div class="card">
+  <div class="help">Début : minutes retirées quand une tranche part de ce dépôt. Fin : quand elle rentre à ce dépôt. Une tranche qui finit en ligne (Cornavin, Bel-Air…) n'a pas de minutes de fin. La rentrée dépôt n'apparaît que pour les tranches qui finissent à un de ces dépôts.</div></div><div class="card">
   <div class="help">Règles du roulement fixe : conduite + battement par tranche (plus de 4h : 4 min, plus de 4h15 ou 4h30 : 8 min, sans additionner), fin après 27h : 10, repos sous 12h : 10, plus de 2 battements sous 5 min : 6, deux tranches sur la même ligne principale : 5.</div></div>
   <div class="sec">LIEUX DE RELÈVE</div>
   <div class="card">${Object.entries(relMap()).sort().map(([c, v]) => `<div class="field"><label for="rl-${esc(c)}">${esc(c)}</label><input id="rl-${esc(c)}" data-act="rel" data-code="${esc(c)}" value="${esc(v)}" autocapitalize="characters" style="width:80px;text-align:center"></div>`).join('')}
