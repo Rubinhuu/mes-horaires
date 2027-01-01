@@ -185,14 +185,12 @@ function payOf(day) {
 
 // Lignes roulées dans une pièce
 const linesOf = (p) => [...new Set(p.segments.map((sg) => sg.ligne).filter(Boolean))];
-// Ligne principale d'une pièce : choix manuel, sinon la ligne de la voiture (« 6 - 21 » → 6), sinon la plus roulée
+// Ligne principale d'une pièce (FAQ BEX) : choix manuel, sinon la ligne roulée le plus longtemps (voyages, sans HLP)
 function mainLine(p, date, pi) {
   const fix = date !== undefined ? S.excl[date]?.['l' + pi] : undefined;
   if (fix) return fix === '-' ? null : fix;
   const t = {};
-  for (const sg of p.segments) if (sg.ligne) t[sg.ligne] = (t[sg.ligne] || 0) + (sg.fin - sg.debut);
-  const v = String(p.voiture || '').split('-')[0].trim();
-  if (v && t[v] !== undefined) return v;
+  for (const sg of p.segments) if (sg.ligne && !sg.hlp) t[sg.ligne] = (t[sg.ligne] || 0) + (sg.fin - sg.debut);
   return Object.keys(t).sort((a, b) => t[b] - t[a])[0] || null;
 }
 
