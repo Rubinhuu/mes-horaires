@@ -8,7 +8,7 @@ import { pushDay, removeDay } from './calendar.js';
 const KEY = 'mesHoraires.v1';
 const BG_KEY = 'mesHoraires.bg';
 // Valeurs reprises du calculateur Salaire et de l'app Pénibilité
-const DEFAULT_SETTINGS = {
+const DEFAULT_SETTINGS = { trolleyVeh: '7', trolleyLignes: '2,3,6,7,10,19',
   base: 6295.40, tNuit: 6.00, tRepas: 16.10, tSam: 62.70, tDim: 62.70,
   calOn: false,
   accSeuil: 23, accFixe: 387.25, accJour: 17.50, accDemi: 8.80, fidPct: '',
@@ -263,6 +263,7 @@ function render() {
   if (ui.tab === 'paie') v.innerHTML = viewPaie();
   if (ui.tab === 'pen') v.innerHTML = viewPen();
   if (ui.tab === 'reglages') v.innerHTML = viewReglages();
+  if (ui.tab === 'stats') v.innerHTML = viewStats();
 }
 
 function emptyView(text) {
@@ -333,7 +334,7 @@ function viewJour() {
       <div class="row" style="width:100%"><div class="chips">${p.lignes.map(chip).join('')}</div><span class="battsum">${battTxt} · ${open ? 'masquer' : 'détail'}</span></div>
     </button>`;
     const accOn = !!S.acc[day.date]?.[pi];
-    html += `<div class="acts" style="padding:0 14px 12px"><button class="btn ${accOn ? 'accent' : 'ghost'}" data-act="acc" data-date="${day.date}" data-k="${pi}" aria-pressed="${accOn}">${accOn ? '✓ ' : ''}Accompagnement</button></div>`;
+    html += `<div class="acts" style="padding:0 14px 12px;flex-wrap:nowrap;align-items:center;gap:8px"><button class="btn ${accOn ? 'accent' : 'ghost'}" data-act="acc" data-date="${day.date}" data-k="${pi}" aria-pressed="${accOn}">${accOn ? '✓ ' : ''}Accompagnement</button><span style="flex:1"></span><label for="veh-${key}" style="color:var(--muted);font-size:14px;align-self:center">Véhicule</label><input id="veh-${key}" inputmode="numeric" placeholder="n°" value="${esc(S.excl[day.date]?.['v' + pi] ?? '')}" data-act="veh" data-date="${day.date}" data-k="${pi}" style="width:72px;flex:none;height:44px;border-radius:10px;border:1px solid #2A323D;background:var(--bg);color:var(--text);font:700 17px system-ui;text-align:center"></div>`;
     if (open) {
       html += '<div class="detail">';
       const notes = new Set();
@@ -416,6 +417,44 @@ function compteur() {
   const bex = init + months.reduce((a, m) => a + (S.bex[m] !== undefined && S.bex[m] !== '' ? Number(S.bex[m]) : penMonth(m)), 0) - used;
   return { mine, bex, used };
 }
+// Statistiques : tranches déjà faites sur la période
+const listOf = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+function isTrolley(day, pi) {
+  const v = S.excl[day.date]?.['v' + pi];
+  if (v) return { t: listOf(S.settings.trolleyVeh).some((x) => String(v).startsWith(x)), est: false };
+  const l = mainLine(day.pieces[pi]);
+  return { t: l ? listOf(S.settings.trolleyLignes).includes(l) : false, est: true };
+}
+function viewStats() {
+  const per = ui.statP || 'mois', now = new Date(), ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, y = String(now.getFullYear());
+  const lig = {}, veh = {};
+  let n = 0, tro = 0, est = 0;
+  for (const date of sortedDates()) {
+    if (per === 'mois' && date.slice(0, 7) !== ym) continue;
+    if (per === 'annee' && date.slice(0, 4) !== y) continue;
+    const day = S.days[date], t0 = s2d(date).getTime();
+    day.pieces.forEach((p, pi) => {
+      if (t0 + p.priseFin * 60000 > Date.now()) return;
+      n++;
+      const k = isTrolley(day, pi); if (k.t) tro++; if (k.est) est++;
+      for (const sg of p.segments) if (sg.ligne && !sg.hlp) { const o = lig[sg.ligne] = lig[sg.ligne] || { min: 0, c: 0 }; o.min += sg.fin - sg.debut; o.c++; }
+      const v = S.excl[date]?.['v' + pi]; if (v) veh[v] = (veh[v] || 0) + 1;
+    });
+  }
+  const chipsP = [['mois', 'Ce mois'], ['annee', 'Cette année'], ['tout', 'Tout']].map(([k, t]) => `<button class="btn ${per === k ? 'accent' : 'ghost'}" data-act="statp" data-k="${k}">${t}</button>`).join('');
+  let html = `<div class="sec">STATISTIQUES</div><div class="acts" style="padding:0 0 4px">${chipsP}</div>`;
+  if (!n) return html + '<div class="card"><div class="help" style="padding:14px">Aucune tranche terminée sur cette période.</div></div>';
+  const pct = Math.round((tro / n) * 100);
+  html += `<div class="card"><div class="pen"><div><div class="lbl">BUS / TROLLEYBUS</div><div class="route">${n} tranche${n > 1 ? 's' : ''}${est ? ` · ${est} sans n° de véhicule, classée${est > 1 ? 's' : ''} par la ligne` : ''}</div></div><div class="v">${pct}%</div></div>
+    <div style="margin:4px 14px 14px;height:14px;border-radius:7px;background:#3A4350;overflow:hidden;display:flex"><div style="width:${pct}%;background:var(--accent)"></div></div>
+    <div class="lines"><div class="l"><span>Trolleybus</span><span>${tro} · ${pct}%</span></div><div class="l"><span>Bus</span><span>${n - tro} · ${100 - pct}%</span></div></div></div>`;
+  const L = Object.entries(lig).sort((a, b) => b[1].min - a[1].min), max = L[0]?.[1].min || 1;
+  html += `<div class="sec">LIGNES RÉALISÉES</div><div class="card">${L.map(([l, o], i) => `<div class="l" style="display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span style="width:22px;color:var(--muted);font-weight:700">${i + 1}</span>${chip(l)}<div style="flex:1;height:8px;border-radius:4px;background:#2A323D;overflow:hidden"><div style="width:${Math.round((o.min / max) * 100)}%;height:100%;background:var(--soft)"></div></div><span style="width:108px;text-align:right;font-size:14px"><b>${dur(o.min)}</b> · ${o.c} c.</span></div>`).join('')}</div>`;
+  const V = Object.entries(veh).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  html += `<div class="sec">VÉHICULES UTILISÉS · ${V.length}</div><div class="card lines">${V.map(([v, c], i) => `<div class="l"><span>${i + 1}. n° ${esc(v)}${listOf(S.settings.trolleyVeh).some((x) => v.startsWith(x)) ? ' · trolley' : ''}</span><span>${c} tranche${c > 1 ? 's' : ''}</span></div>`).join('') || '<div class="help" style="padding:12px 14px">Aucun numéro de véhicule noté. Ajoute-le dans chaque tranche de la Journée.</div>'}</div>`;
+  return html;
+}
+
 function viewPen() {
   const ym = curMonth(), [y, m] = ym.split('-').map(Number);
   const days = monthDays(ym).filter(done);
@@ -508,7 +547,7 @@ function viewReglages() {
   <div class="sec">FOND DE L\u2019ÉCRAN JOURNÉE</div>
   <div class="card"><div class="acts"><button class="btn" data-act="bg">Choisir une image</button>${localStorage.getItem(BG_KEY) ? '<button class="btn ghost" data-act="bgdel">Retirer</button>' : ''}</div><div class="help">Par exemple le plan du réseau, affiché atténué derrière l\u2019heure.</div></div>
   <div class="sec">PÉNIBILITÉ</div>
-  <div class="card">${f('soldeInit', 'Solde BEX de départ (min)', 'min', 'numeric')}<div class="field"><label for="s-soldeDate">Arrêté au</label><input id="s-soldeDate" type="date" value="${esc(st.soldeDate)}" data-act="set" data-k="soldeDate" style="width:150px"></div></div><div class="sec">DÉPÔTS · MINUTES À EXCLURE</div><div class="card"><div class="field" style="padding-top:12px;padding-bottom:4px;border:0"><span style="flex:1"></span><span class="lbl" style="width:70px;text-align:center">DÉPÔT</span><span class="lbl" style="width:72px;text-align:center">DÉBUT</span><span class="lbl" style="width:72px;text-align:center">FIN</span><span style="width:44px"></span></div>${depotList().map((d, i) => `<div class="field"><span style="flex:1"></span><input aria-label="Code du dépôt" value="${esc(d.code)}" data-act="dep" data-i="${i}" data-f="code" style="width:70px;text-align:center"><input aria-label="Minutes à exclure en début de tranche" inputmode="numeric" value="${esc(d.debut)}" placeholder="début" data-act="dep" data-i="${i}" data-f="debut" style="width:72px"><input aria-label="Minutes à exclure en fin de tranche" inputmode="numeric" value="${esc(d.fin)}" placeholder="fin" data-act="dep" data-i="${i}" data-f="fin" style="width:72px"><button class="btn ghost" data-act="depdel" data-i="${i}" aria-label="Retirer ${esc(d.code)}">✕</button></div>`).join('')}<div class="acts"><button class="btn" data-act="depadd">+ Ajouter un dépôt</button></div>
+  <div class="card">${f('soldeInit', 'Solde BEX de départ (min)', 'min', 'numeric')}<div class="field"><label for="s-soldeDate">Arrêté au</label><input id="s-soldeDate" type="date" value="${esc(st.soldeDate)}" data-act="set" data-k="soldeDate" style="width:150px"></div></div><div class="sec">STATISTIQUES · TROLLEYBUS</div><div class="card"><div class="field"><label for="s-trolleyVeh">N° de véhicule trolleybus<br><small style="color:var(--muted)">débuts de numéro, séparés par des virgules</small></label><input id="s-trolleyVeh" value="${esc(st.trolleyVeh)}" data-act="set" data-k="trolleyVeh" style="width:110px"></div><div class="field"><label for="s-trolleyLignes">Lignes trolleybus<br><small style="color:var(--muted)">si le n° de véhicule n'est pas noté</small></label><input id="s-trolleyLignes" value="${esc(st.trolleyLignes)}" data-act="set" data-k="trolleyLignes" style="width:140px"></div></div><div class="sec">DÉPÔTS · MINUTES À EXCLURE</div><div class="card"><div class="field" style="padding-top:12px;padding-bottom:4px;border:0"><span style="flex:1"></span><span class="lbl" style="width:70px;text-align:center">DÉPÔT</span><span class="lbl" style="width:72px;text-align:center">DÉBUT</span><span class="lbl" style="width:72px;text-align:center">FIN</span><span style="width:44px"></span></div>${depotList().map((d, i) => `<div class="field"><span style="flex:1"></span><input aria-label="Code du dépôt" value="${esc(d.code)}" data-act="dep" data-i="${i}" data-f="code" style="width:70px;text-align:center"><input aria-label="Minutes à exclure en début de tranche" inputmode="numeric" value="${esc(d.debut)}" placeholder="début" data-act="dep" data-i="${i}" data-f="debut" style="width:72px"><input aria-label="Minutes à exclure en fin de tranche" inputmode="numeric" value="${esc(d.fin)}" placeholder="fin" data-act="dep" data-i="${i}" data-f="fin" style="width:72px"><button class="btn ghost" data-act="depdel" data-i="${i}" aria-label="Retirer ${esc(d.code)}">✕</button></div>`).join('')}<div class="acts"><button class="btn" data-act="depadd">+ Ajouter un dépôt</button></div>
   <div class="help">Début : minutes retirées quand une tranche part de ce dépôt. Fin : quand elle rentre à ce dépôt. Une tranche qui finit en ligne (Cornavin, Bel-Air…) n'a pas de minutes de fin. La rentrée dépôt n'apparaît que pour les tranches qui finissent à un de ces dépôts.</div></div><div class="card">
   <div class="help">Règles du roulement fixe : conduite + battement par tranche (plus de 4h : 4 min, plus de 4h15 ou 4h30 : 8 min, sans additionner), fin après 27h : 10, repos sous 12h : 10, plus de 2 battements sous 5 min : 6, deux tranches sur la même ligne principale : 5.</div></div>
   <div class="sec">LIEUX DE RELÈVE</div>
@@ -598,6 +637,7 @@ document.addEventListener('click', (e) => {
   if (a === 'logout') signOut().then(render);
   if (a === 'bgdel') { localStorage.removeItem(BG_KEY); render(); }
   if (a === 'prev' || a === 'next') { const i = dates.indexOf(ui.sel) + (a === 'next' ? 1 : -1); if (dates[i]) ui.sel = dates[i]; render(); }
+  if (a === 'statp') { ui.statP = el.dataset.k; render(); return; }
   if (a === 'penoff') {
     const date = el.dataset.date, id = el.dataset.id; S.excl[date] = S.excl[date] || {};
     const off = new Set(S.excl[date].off || []); off.has(id) ? off.delete(id) : off.add(id);
@@ -635,6 +675,11 @@ document.addEventListener('change', (e) => {
     d[f] = f === 'code' ? el.value.trim().toUpperCase() : (el.value === '' ? '' : Number(el.value));
     touch('_meta'); save();
   }
+  if (el.dataset.act === 'veh') {
+    const date = el.dataset.date, v = el.value.trim(); S.excl[date] = S.excl[date] || {};
+    if (v) S.excl[date]['v' + el.dataset.k] = v; else delete S.excl[date]['v' + el.dataset.k];
+    touch(date); save(); render();
+  }
   if (el.dataset.act === 'penline') {
     const date = el.dataset.date; S.excl[date] = S.excl[date] || {};
     if (el.value === '') delete S.excl[date]['l' + el.dataset.k]; else S.excl[date]['l' + el.dataset.k] = el.value;
@@ -645,7 +690,7 @@ document.addEventListener('change', (e) => {
     if (el.value === '') delete S.excl[date][el.dataset.k]; else S.excl[date][el.dataset.k] = Number(el.value);
     touch(date); save(); render();
   }
-  if (el.dataset.act === 'set') { S.settings[el.dataset.k] = el.value.trim().replace(',', '.'); touch('_meta'); save(); }
+  if (el.dataset.act === 'set') { S.settings[el.dataset.k] = el.dataset.k.startsWith('trolley') ? el.value.trim() : el.value.trim().replace(',', '.'); touch('_meta'); save(); }
   if (el.dataset.act === 'bex') { if (el.value === '') delete S.bex[el.dataset.ym]; else S.bex[el.dataset.ym] = Number(el.value); touch('_meta'); save(); render(); }
 });
 
