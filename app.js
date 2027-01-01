@@ -422,25 +422,31 @@ const listOf = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boo
 function viewStats() {
   const per = ui.statP || 'mois', now = new Date(), ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, y = String(now.getFullYear());
   const lig = {}, veh = {};
-  let n = 0, tro = 0, tot = 0; const TL = listOf(S.settings.trolleyLignes);
+  let n = 0, tro = 0, tot = 0, nj = 0, jt = 0; const TL = listOf(S.settings.trolleyLignes);
   for (const date of sortedDates()) {
     if (per === 'mois' && date.slice(0, 7) !== ym) continue;
     if (per === 'annee' && date.slice(0, 4) !== y) continue;
     const day = S.days[date], t0 = s2d(date).getTime();
+    let dT = 0, dA = 0, done = false;
     day.pieces.forEach((p, pi) => {
       if (t0 + p.priseFin * 60000 > Date.now()) return;
-      n++;
+      n++; done = true;
+      for (const sg of p.segments) if (sg.ligne && !sg.hlp) { dA += sg.fin - sg.debut; if (TL.includes(sg.ligne)) dT += sg.fin - sg.debut; }
       for (const sg of p.segments) if (sg.ligne && !sg.hlp) { tot += sg.fin - sg.debut; if (TL.includes(sg.ligne)) tro += sg.fin - sg.debut; const o = lig[sg.ligne] = lig[sg.ligne] || { min: 0, c: 0 }; o.min += sg.fin - sg.debut; o.c++; }
       const v = S.excl[date]?.['v' + pi]; if (v) veh[v] = (veh[v] || 0) + 1;
     });
+    // Une journée compte comme trolleybus si la majorité de sa conduite est sur des lignes trolleybus
+    if (done) { nj++; if (dT * 2 > dA) jt++; }
   }
   const chipsP = [['mois', 'Ce mois'], ['annee', 'Cette année'], ['tout', 'Tout']].map(([k, t]) => `<button class="btn ${per === k ? 'accent' : 'ghost'}" data-act="statp" data-k="${k}">${t}</button>`).join('');
   let html = `<div class="sec">STATISTIQUES</div><div class="acts" style="padding:0 0 4px">${chipsP}</div>`;
   if (!n) return html + '<div class="card"><div class="help" style="padding:14px">Aucune tranche terminée sur cette période.</div></div>';
-  const pct = tot ? Math.round((tro / tot) * 100) : 0;
-  html += `<div class="card"><div class="pen"><div><div class="lbl">BUS / TROLLEYBUS</div><div class="route">temps de conduite · ${n} tranche${n > 1 ? 's' : ''}</div></div><div class="v">${pct}%</div></div>
+  const pct = nj ? Math.round((jt / nj) * 100) : 0, pctH = tot ? Math.round((tro / tot) * 100) : 0;
+  html += `<div class="card"><div class="pen"><div><div class="lbl">BUS / TROLLEYBUS</div><div class="route">journées · ${nj} journée${nj > 1 ? 's' : ''}</div></div><div class="v">${pct}%</div></div>
     <div style="margin:4px 14px 14px;height:14px;border-radius:7px;background:#3A4350;overflow:hidden;display:flex"><div style="width:${pct}%;background:var(--accent)"></div></div>
-    <div class="lines"><div class="l"><span>Trolleybus</span><span>${dur(tro)} · ${pct}%</span></div><div class="l"><span>Bus</span><span>${dur(tot - tro)} · ${100 - pct}%</span></div></div></div>`;
+    <div class="lines"><div class="l"><span>Journées trolleybus</span><span>${jt} · ${pct}%</span></div><div class="l"><span>Journées bus</span><span>${nj - jt} · ${100 - pct}%</span></div></div>
+    <div class="lbl" style="padding:14px 14px 4px">HEURES DE CONDUITE</div>
+    <div class="lines"><div class="l"><span>Trolleybus</span><span>${dur(tro)} · ${pctH}%</span></div><div class="l"><span>Bus</span><span>${dur(tot - tro)} · ${100 - pctH}%</span></div></div></div>`;
   const L = Object.entries(lig).sort((a, b) => b[1].min - a[1].min), max = L[0]?.[1].min || 1;
   html += `<div class="sec">LIGNES RÉALISÉES</div><div class="card">${L.map(([l, o], i) => `<div class="l" style="display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span style="width:22px;color:var(--muted);font-weight:700">${i + 1}</span>${chip(l)}<div style="flex:1;height:8px;border-radius:4px;background:#2A323D;overflow:hidden"><div style="width:${Math.round((o.min / max) * 100)}%;height:100%;background:var(--soft)"></div></div><span style="width:108px;text-align:right;font-size:14px"><b>${dur(o.min)}</b> · ${o.c} c.</span></div>`).join('')}</div>`;
   const V = Object.entries(veh).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
