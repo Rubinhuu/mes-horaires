@@ -98,6 +98,8 @@ const JOURS = ['DIM', 'LUN', 'MAR', 'MER', 'JEU', 'VEN', 'SAM'];
 const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const MOIS_C = ['JANV.', 'FÉVR.', 'MARS', 'AVR.', 'MAI', 'JUIN', 'JUIL.', 'AOÛT', 'SEPT.', 'OCT.', 'NOV.', 'DÉC.'];
 const d2s = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Tranche ouverte par défaut seulement pendant qu'on y est (de la prise à 30 min après la fin)
+const onNow = (day, pi) => { const p = day.pieces[pi], m = (Date.now() - s2d(day.date).getTime()) / 60000; return m >= p.priseDebut && m <= p.priseFin + 30; };
 const s2d = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const addDays = (s, n) => { const d = s2d(s); d.setDate(d.getDate() + n); return d2s(d); };
 const dur = (m) => `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
@@ -321,7 +323,7 @@ function viewJour() {
 
   day.pieces.forEach((p, pi) => {
     const key = `${day.date}-${pi}`;
-    const open = ui.open[key] ?? (pi === 0);
+    const open = ui.open[key] ?? onNow(day, pi);
     const pp = pen.pieces[pi];
     const battTxt = pp && pp.battReal !== pp.battPdf ? `battements ${pp.battReal} min (PDF ${pp.battPdf})` : `battements ${pp ? pp.battPdf : 0} min`;
     html += `<div class="card"><button class="tr-head" data-act="toggle" data-k="${key}" aria-expanded="${open}">
@@ -602,7 +604,7 @@ document.addEventListener('click', (e) => {
     if (off.size) S.excl[date].off = [...off]; else delete S.excl[date].off;
     touch(date); save(); render(); return;
   }
-  if (a === 'toggle') { const k = el.dataset.k; const pi = Number(k.split('-').pop()); ui.open[k] = !(ui.open[k] ?? pi === 0); render(); }
+  if (a === 'toggle') { const k = el.dataset.k; const pi = Number(k.split('-').pop()); const dd = S.days[k.slice(0, 10)]; ui.open[k] = !(ui.open[k] ?? (dd ? onNow(dd, pi) : false)); render(); }
   if (a === 'stops') { ui.stops[el.dataset.k] = !ui.stops[el.dataset.k]; render(); }
   if (a === 'open') { ui.sel = el.dataset.date; ui.tab = 'jour'; render(); window.scrollTo(0, 0); }
   if (a === 'mprev' || a === 'mnext') { ui.month = shiftMonth(curMonth(), a === 'mnext' ? 1 : -1); render(); }
