@@ -419,10 +419,18 @@ function compteur() {
 }
 // Statistiques : tranches déjà faites sur la période
 const listOf = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+// Type de journée : numéro de journée (4 derniers chiffres, sans préfixe 5, 6M, 7N…) 1000–1999 trolley, 2000–3999 bus ;
+// sinon (réserve 1R8xx, autre numéro) : la majorité de la conduite sur les lignes trolleybus
+function dayKind(day, dT, dA) {
+  const m = /(\d{4})$/.exec(String(day.id || '').trim()), n = m ? Number(m[1]) : 0;
+  if (n >= 1000 && n <= 1999) return 'T';
+  if (n >= 2000 && n <= 3999) return 'B';
+  return dT * 2 > dA ? 'T' : 'B';
+}
 function viewStats() {
   const per = ui.statP || 'mois', now = new Date(), ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, y = String(now.getFullYear());
   const lig = {}, veh = {};
-  let n = 0, tro = 0, tot = 0, nj = 0, jt = 0; const TL = listOf(S.settings.trolleyLignes);
+  let n = 0, tro = 0, tot = 0, nj = 0, jt = 0, parLigne = 0; const TL = listOf(S.settings.trolleyLignes);
   for (const date of sortedDates()) {
     if (per === 'mois' && date.slice(0, 7) !== ym) continue;
     if (per === 'annee' && date.slice(0, 4) !== y) continue;
@@ -432,17 +440,16 @@ function viewStats() {
       if (t0 + p.priseFin * 60000 > Date.now()) return;
       n++; done = true;
       for (const sg of p.segments) if (sg.ligne && !sg.hlp) { dA += sg.fin - sg.debut; if (TL.includes(sg.ligne)) dT += sg.fin - sg.debut; }
-      for (const sg of p.segments) if (sg.ligne && !sg.hlp) { tot += sg.fin - sg.debut; if (TL.includes(sg.ligne)) tro += sg.fin - sg.debut; const o = lig[sg.ligne] = lig[sg.ligne] || { min: 0, c: 0 }; o.min += sg.fin - sg.debut; o.c++; }
+      for (const sg of p.segments) if (sg.ligne && !sg.hlp) { const o = lig[sg.ligne] = lig[sg.ligne] || { min: 0, c: 0 }; o.min += sg.fin - sg.debut; o.c++; }
       const v = S.excl[date]?.['v' + pi]; if (v) veh[v] = (veh[v] || 0) + 1;
     });
-    // Une journée compte comme trolleybus si la majorité de sa conduite est sur des lignes trolleybus
-    if (done) { nj++; if (dT * 2 > dA) jt++; }
+    if (done) { const k = dayKind(day, dT, dA); nj++; tot += dA; if (k === 'T') { jt++; tro += dA; } if (!/(\d{4})$/.test(String(day.id || '').trim()) || !/^[123]/.test(String(day.id).trim().slice(-4))) parLigne++; }
   }
   const chipsP = [['mois', 'Ce mois'], ['annee', 'Cette année'], ['tout', 'Tout']].map(([k, t]) => `<button class="btn ${per === k ? 'accent' : 'ghost'}" data-act="statp" data-k="${k}">${t}</button>`).join('');
   let html = `<div class="sec">STATISTIQUES</div><div class="acts" style="padding:0 0 4px">${chipsP}</div>`;
   if (!n) return html + '<div class="card"><div class="help" style="padding:14px">Aucune tranche terminée sur cette période.</div></div>';
   const pct = nj ? Math.round((jt / nj) * 100) : 0, pctH = tot ? Math.round((tro / tot) * 100) : 0;
-  html += `<div class="card"><div class="pen"><div><div class="lbl">BUS / TROLLEYBUS</div><div class="route">journées · ${nj} journée${nj > 1 ? 's' : ''}</div></div><div class="v">${pct}%</div></div>
+  html += `<div class="card"><div class="pen"><div><div class="lbl">BUS / TROLLEYBUS</div><div class="route">journées · ${nj} journée${nj > 1 ? 's' : ''}${parLigne ? ` · ${parLigne} classée${parLigne > 1 ? 's' : ''} par les lignes` : ''}</div></div><div class="v">${pct}%</div></div>
     <div style="margin:4px 14px 14px;height:14px;border-radius:7px;background:#3A4350;overflow:hidden;display:flex"><div style="width:${pct}%;background:var(--accent)"></div></div>
     <div class="lines"><div class="l"><span>Journées trolleybus</span><span>${jt} · ${pct}%</span></div><div class="l"><span>Journées bus</span><span>${nj - jt} · ${100 - pct}%</span></div></div>
     <div class="lbl" style="padding:14px 14px 4px">HEURES DE CONDUITE</div>
@@ -546,7 +553,7 @@ function viewReglages() {
   <div class="sec">FOND DE L\u2019ÉCRAN JOURNÉE</div>
   <div class="card"><div class="acts"><button class="btn" data-act="bg">Choisir une image</button>${localStorage.getItem(BG_KEY) ? '<button class="btn ghost" data-act="bgdel">Retirer</button>' : ''}</div><div class="help">Par exemple le plan du réseau, affiché atténué derrière l\u2019heure.</div></div>
   <div class="sec">PÉNIBILITÉ</div>
-  <div class="card">${f('soldeInit', 'Solde BEX de départ (min)', 'min', 'numeric')}<div class="field"><label for="s-soldeDate">Arrêté au</label><input id="s-soldeDate" type="date" value="${esc(st.soldeDate)}" data-act="set" data-k="soldeDate" style="width:150px"></div></div><div class="sec">STATISTIQUES · TROLLEYBUS</div><div class="card"><div class="field"><label for="s-trolleyLignes">Lignes trolleybus<br><small style="color:var(--muted)">séparées par des virgules</small></label><input id="s-trolleyLignes" value="${esc(st.trolleyLignes)}" data-act="set" data-k="trolleyLignes" style="width:140px"></div></div><div class="sec">DÉPÔTS · MINUTES À EXCLURE</div><div class="card"><div class="field" style="padding-top:12px;padding-bottom:4px;border:0"><span style="flex:1"></span><span class="lbl" style="width:70px;text-align:center">DÉPÔT</span><span class="lbl" style="width:72px;text-align:center">DÉBUT</span><span class="lbl" style="width:72px;text-align:center">FIN</span><span style="width:44px"></span></div>${depotList().map((d, i) => `<div class="field"><span style="flex:1"></span><input aria-label="Code du dépôt" value="${esc(d.code)}" data-act="dep" data-i="${i}" data-f="code" style="width:70px;text-align:center"><input aria-label="Minutes à exclure en début de tranche" inputmode="numeric" value="${esc(d.debut)}" placeholder="début" data-act="dep" data-i="${i}" data-f="debut" style="width:72px"><input aria-label="Minutes à exclure en fin de tranche" inputmode="numeric" value="${esc(d.fin)}" placeholder="fin" data-act="dep" data-i="${i}" data-f="fin" style="width:72px"><button class="btn ghost" data-act="depdel" data-i="${i}" aria-label="Retirer ${esc(d.code)}">✕</button></div>`).join('')}<div class="acts"><button class="btn" data-act="depadd">+ Ajouter un dépôt</button></div>
+  <div class="card">${f('soldeInit', 'Solde BEX de départ (min)', 'min', 'numeric')}<div class="field"><label for="s-soldeDate">Arrêté au</label><input id="s-soldeDate" type="date" value="${esc(st.soldeDate)}" data-act="set" data-k="soldeDate" style="width:150px"></div></div><div class="sec">STATISTIQUES · TROLLEYBUS</div><div class="card"><div class="field"><label for="s-trolleyLignes">Lignes trolleybus<br><small style="color:var(--muted)">seulement si le n° de journée n'est pas entre 1000 et 3999 (réserve…)</small></label><input id="s-trolleyLignes" value="${esc(st.trolleyLignes)}" data-act="set" data-k="trolleyLignes" style="width:140px"></div></div><div class="sec">DÉPÔTS · MINUTES À EXCLURE</div><div class="card"><div class="field" style="padding-top:12px;padding-bottom:4px;border:0"><span style="flex:1"></span><span class="lbl" style="width:70px;text-align:center">DÉPÔT</span><span class="lbl" style="width:72px;text-align:center">DÉBUT</span><span class="lbl" style="width:72px;text-align:center">FIN</span><span style="width:44px"></span></div>${depotList().map((d, i) => `<div class="field"><span style="flex:1"></span><input aria-label="Code du dépôt" value="${esc(d.code)}" data-act="dep" data-i="${i}" data-f="code" style="width:70px;text-align:center"><input aria-label="Minutes à exclure en début de tranche" inputmode="numeric" value="${esc(d.debut)}" placeholder="début" data-act="dep" data-i="${i}" data-f="debut" style="width:72px"><input aria-label="Minutes à exclure en fin de tranche" inputmode="numeric" value="${esc(d.fin)}" placeholder="fin" data-act="dep" data-i="${i}" data-f="fin" style="width:72px"><button class="btn ghost" data-act="depdel" data-i="${i}" aria-label="Retirer ${esc(d.code)}">✕</button></div>`).join('')}<div class="acts"><button class="btn" data-act="depadd">+ Ajouter un dépôt</button></div>
   <div class="help">Début : minutes retirées quand une tranche part de ce dépôt. Fin : quand elle rentre à ce dépôt. Une tranche qui finit en ligne (Cornavin, Bel-Air…) n'a pas de minutes de fin. La rentrée dépôt n'apparaît que pour les tranches qui finissent à un de ces dépôts.</div></div><div class="card">
   <div class="help">Règles du roulement fixe dès le 01.01.2027 : conduite + battement par tranche (plus de 4h : 4 min, plus de 4h15 : 10 min, sans additionner), fin après 27h : 10, repos sous 12h : 10, plus de 2 battements sous 5 min : 7, deux tranches sur la même ligne principale : 3. Jusqu'au 31.12.2026 : 8, 6 et 5 à la place de 10, 7 et 3.</div></div>
   <div class="sec">LIEUX DE RELÈVE</div>
