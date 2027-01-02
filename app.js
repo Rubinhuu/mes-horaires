@@ -505,6 +505,11 @@ function viewPen() {
   <div class="card list">${days.map((d) => { const pm = penOf(d), dt = s2d(d.date); return `<button class="it" data-act="open" data-date="${d.date}"><div class="d"><small>${JOURS[dt.getDay()]}</small><b>${dt.getDate()}</b></div><div class="m">${pm.items.map((x) => esc(x.label)).join(' · ') || 'aucun facteur'}</div><b style="color:var(--accent)">${pm.total ? '+' + pm.total : '0'}</b></button>`; }).join('') || '<div class="help">Aucune journée terminée ce mois.</div>'}</div>`;
 }
 
+// Salaire de base selon le mois de paie : dernier changement dont le mois est ≤ au mois payé, sinon le salaire de départ
+function baseAt(payYm) {
+  const h = (S.settings.baseHist || []).filter((x) => x.from && x.v !== '' && x.from <= payYm).sort((a, b) => a.from.localeCompare(b.from));
+  return h.length ? Number(String(h[h.length - 1].v).replace(',', '.')) || 0 : num('base');
+}
 function money(v) { return v.toLocaleString('fr-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function viewPaie() {
   // Les heures du mois M sont payées sur le salaire du mois M+1
@@ -513,7 +518,7 @@ function viewPaie() {
   const t = { nuitH: 0, repas: 0, sam: 0, dim: 0, travail: 0 };
   // Paie : toutes les journées importées du mois, faites ou à venir
   for (const d of days) { const p = payOf(d); for (const k in t) t[k] += p[k]; }
-  const base = num('base');
+  const base = baseAt(payYm);
   const primes = [
     ['Heures de nuit', `${t.nuitH} h`, num('tNuit'), t.nuitH],
     ['Indemnité repas', `${t.repas}`, num('tRepas'), t.repas],
@@ -549,7 +554,15 @@ function viewPaie() {
   <div class="help">Salaire de base ${money(base)} · LPP sur le salaire coordonné de ${money(coord)}. ${days.length} journée(s) comptée(s)${aVenir ? `, dont ${aVenir} à venir` : ''}. La pénibilité n\u2019est pas dans la paie : elle va dans ton compteur. Montants arrondis à 5 centimes.</div>`;
 }
 
-function viewReglages() {
+function foldSections(html) {
+  const parts = html.split('<div class="sec">'), head = parts.shift();
+  return head + parts.map((p) => {
+    const i = p.indexOf('</div>'), t = p.slice(0, i), body = p.slice(i + 6), open = (ui.rgOpen || []).includes(t);
+    return `<details class="rg" data-sec="${t}"${open ? ' open' : ''}><summary class="sec">${t}</summary>${body}</details>`;
+  }).join('');
+}
+function viewReglages() { return foldSections(viewReglages0()); }
+function viewReglages0() {
   const st = S.settings, n = Object.keys(S.days).length;
   const f = (k, label, ph = '', mode = 'decimal') => `<div class="field"><label for="s-${k}">${label}</label><input id="s-${k}" inputmode="${mode}" value="${esc(st[k])}" placeholder="${ph}" data-act="set" data-k="${k}"></div>`;
   return `<div class="h1" style="padding:20px 0 12px">Réglages</div>
@@ -572,7 +585,7 @@ function viewReglages() {
   <div class="card">${Object.entries(relMap()).sort().map(([c, v]) => `<div class="field"><label for="rl-${esc(c)}">${esc(c)}</label><input id="rl-${esc(c)}" data-act="rel" data-code="${esc(c)}" value="${esc(v)}" autocapitalize="characters" style="width:80px;text-align:center"></div>`).join('')}
   <div class="help">Le PDF donne le code Hastus de l'arrêt (CVIN18). L'app affiche ton abréviation à la place. Un code inconnu t'est demandé sur l'écran Journée. Vide une case pour retirer la correspondance.</div></div>
   <div class="sec">PAIE</div>
-  <div class="card">${f('base', 'Salaire de base (CHF)')}${f('tNuit', 'Prime nuit (CHF/h)')}${f('tRepas', 'Indemnité repas (CHF)')}${f('tSam', 'Prime samedi (CHF/jour)')}${f('tDim', 'Prime dimanche/férié (CHF/jour)')}${f('avs', 'AVS (%)')}${f('ac', 'AC (%)')}${f('mat', 'Maternité (%)')}${f('laa', 'Accident LAA (%)')}${f('lpp', 'LPP (%)')}${f('lppCoord', 'Salaire coordonné LPP (% du base)')}</div>
+  <div class="card">${f('base', 'Salaire de base de départ (CHF)')}<div class="help" style="padding-bottom:4px">Changements de salaire (par ex. chaque mars) : le nouveau montant vaut pour la paie de ce mois et des suivants. Les mois d'avant gardent l'ancien.</div>${(st.baseHist || []).map((x, i) => `<div class="field"><input id="bh-${i}" aria-label="Dès le mois" type="month" value="${esc(x.from)}" data-act="bh" data-i="${i}" data-f="from" style="flex:1;min-width:0"><input aria-label="Nouveau salaire de base" inputmode="decimal" value="${esc(x.v)}" placeholder="CHF" data-act="bh" data-i="${i}" data-f="v" style="width:84px"><button class="btn ghost" data-act="bhdel" data-i="${i}" aria-label="Retirer ce changement">✕</button></div>`).join('')}<div class="acts"><button class="btn" data-act="bhadd">+ Ajouter un changement de salaire</button></div>${f('tNuit', 'Prime nuit (CHF/h)')}${f('tRepas', 'Indemnité repas (CHF)')}${f('tSam', 'Prime samedi (CHF/jour)')}${f('tDim', 'Prime dimanche/férié (CHF/jour)')}${f('avs', 'AVS (%)')}${f('ac', 'AC (%)')}${f('mat', 'Maternité (%)')}${f('laa', 'Accident LAA (%)')}${f('lpp', 'LPP (%)')}${f('lppCoord', 'Salaire coordonné LPP (% du base)')}</div>
   <div class="sec">ACCOMPAGNEMENT</div>
   <div class="card">${f('accSeuil', 'Seuil prime fixe (jours/mois)', 'j', 'numeric')}${f('accFixe', 'Prime fixe (CHF)')}${f('accJour', 'Prime par journée (CHF)')}${f('accDemi', 'Prime par demi-journée (CHF)')}<div class="help">Coche « Accompagnement » sous chaque tranche concernée sur l\u2019écran Journée. Une tranche = une demi-journée, les deux = une journée.</div></div>
   <div class="sec">PRIME FIDÉLITÉ (JUIN)</div>
@@ -656,6 +669,8 @@ document.addEventListener('click', (e) => {
   if (a === 'pdfclose') { $('#pdfov')?.remove(); return; }
   if (a === 'restore') $('#jsonInput').click();
   if (a === 'bg') $('#bgInput').click();
+  if (a === 'bhadd') { (S.settings.baseHist = S.settings.baseHist || []).push({ from: '', v: '' }); touch('_meta'); save(); render(); return; }
+  if (a === 'bhdel') { S.settings.baseHist.splice(Number(el.dataset.i), 1); touch('_meta'); save(); render(); return; }
   if (a === 'depadd') { depotList().push({ code: '', debut: '', fin: '' }); touch('_meta'); save(); render(); }
   if (a === 'depdel') { depotList().splice(Number(el.dataset.i), 1); touch('_meta'); save(); render(); }
   if (a === 'relpick') { relMap()[el.dataset.code] = el.dataset.v; touch('_meta'); save(); render(); toast(`${el.dataset.code} = ${el.dataset.v}`); }
@@ -734,6 +749,9 @@ document.addEventListener('change', (e) => {
     d[f] = f === 'code' ? el.value.trim().toUpperCase() : (el.value === '' ? '' : Number(el.value));
     touch('_meta'); save();
   }
+  if (el.dataset.act === 'bh') {
+    const x = S.settings.baseHist[Number(el.dataset.i)]; x[el.dataset.f] = el.value.trim(); touch('_meta'); save();
+  }
   if (el.dataset.act === 'veh') {
     const date = el.dataset.date, v = el.value.trim(); S.excl[date] = S.excl[date] || {};
     if (v) S.excl[date]['v' + el.dataset.k] = v; else delete S.excl[date]['v' + el.dataset.k];
@@ -807,3 +825,8 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
 }
 render();
+
+document.addEventListener('toggle', (e) => {
+  const d = e.target; if (!d.classList || !d.classList.contains('rg')) return;
+  const set = new Set(ui.rgOpen || []); d.open ? set.add(d.dataset.sec) : set.delete(d.dataset.sec); ui.rgOpen = [...set];
+}, true);
