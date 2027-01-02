@@ -92,7 +92,7 @@ button { font: inherit; color: inherit; }
 
 html { background: #0E1116; }
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(180deg, rgba(14,17,22,.80) 0, rgba(14,17,22,.88) 30%, #0E1116 60%), url(plan-texture.jpg) center top / cover no-repeat; }
-.cal button.ok { background: #14291C; color: #4ADE80; }
+.cal button.ok, .cal button.ok.f, .cal button.ok.today { background: #14291C; color: #4ADE80; box-shadow: inset 0 0 0 2px #4ADE80; }
 .cal button.rp { background: #152338; color: #60A5FA; }
 .pdfbtn { flex: none !important; width: 56px; padding: 0 !important; font-size: 13px; }
 #pdfov { position: fixed; inset: 0; z-index: 50; background: #0E1116; display: flex; flex-direction: column; }

@@ -429,7 +429,7 @@ function dayKind(day, dT, dA) {
   return dT * 2 > dA ? 'T' : 'B';
 }
 function viewStats() {
-  const per = ui.statP || 'mois', now = new Date(), ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, y = String(now.getFullYear());
+  const per = ui.statP || 'mois', now = new Date(), ym = ui.statM || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, y = String(now.getFullYear());
   const lig = {}, veh = {};
   let n = 0, tro = 0, tot = 0, nj = 0, jt = 0, parLigne = 0, hlpTot = 0, batTot = 0, batN = 0; let batMax = null; const TL = listOf(S.settings.trolleyLignes);
   for (const date of sortedDates()) {
@@ -453,8 +453,8 @@ function viewStats() {
     });
     if (done) { const k = dayKind(day, dT, dA); nj++; tot += dA + dH; if (k === 'T') { jt++; tro += dA + dH; } if (!/(\d{4})$/.test(String(day.id || '').trim()) || !/^[123]/.test(String(day.id).trim().slice(-4))) parLigne++; }
   }
-  const chipsP = [['mois', 'Ce mois'], ['annee', 'Cette année'], ['tout', 'Tout']].map(([k, t]) => `<button class="btn ${per === k ? 'accent' : 'ghost'}" data-act="statp" data-k="${k}">${t}</button>`).join('');
-  let html = `<div class="sec">STATISTIQUES</div><div class="acts" style="padding:0 0 4px">${chipsP}</div>`;
+  const chipsP = [['mois', 'Mois'], ['annee', 'Cette année'], ['tout', 'Tout']].map(([k, t]) => `<button class="btn ${per === k ? 'accent' : 'ghost'}" data-act="statp" data-k="${k}">${t}</button>`).join('');
+  let html = `<div class="sec">STATISTIQUES</div><div class="acts" style="padding:0 0 4px">${chipsP}</div>${per === 'mois' ? `<div class="row" style="padding:4px 0 8px"><button class="btn" data-act="statm" data-k="-1" aria-label="Mois précédent">‹</button><div class="h1" style="font-size:20px">${monthTitle(ym)}</div><button class="btn" data-act="statm" data-k="1" aria-label="Mois suivant">›</button></div>` : ''}`;
   if (!n) return html + '<div class="card"><div class="help" style="padding:14px">Aucune tranche terminée sur cette période.</div></div>';
   const pct = nj ? Math.round((jt / nj) * 100) : 0, pctH = tot ? Math.round((tro / tot) * 100) : 0;
   html += `<div class="card"><div class="pen"><div><div class="lbl">BUS / TROLLEYBUS</div><div class="route">journées · ${nj} journée${nj > 1 ? 's' : ''}${parLigne ? ` · ${parLigne} classée${parLigne > 1 ? 's' : ''} par les lignes` : ''}</div></div><div class="v">${pct}%</div></div>
@@ -691,6 +691,10 @@ document.addEventListener('click', (e) => {
     const ds = el.dataset.date, r = new Set(S.settings.repos || []);
     if (r.has(ds)) { r.delete(ds); toast('Repos retiré'); } else { r.add(ds); toast('Jour mis en repos'); }
     S.settings.repos = [...r].sort(); touch('_meta'); save(); render(); return;
+  }
+  if (a === 'statm') {
+    const n = new Date(), [yy, mm] = (ui.statM || `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`).split('-').map(Number), d = new Date(yy, mm - 1 + Number(el.dataset.k), 1);
+    ui.statM = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; render(); return;
   }
   if (a === 'statp') { ui.statP = el.dataset.k; render(); return; }
   if (a === 'penoff') {
