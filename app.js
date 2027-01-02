@@ -431,7 +431,7 @@ function dayKind(day, dT, dA) {
 function viewStats() {
   const per = ui.statP || 'mois', now = new Date(), ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, y = String(now.getFullYear());
   const lig = {}, veh = {};
-  let n = 0, tro = 0, tot = 0, nj = 0, jt = 0, parLigne = 0, hlpTot = 0; const TL = listOf(S.settings.trolleyLignes);
+  let n = 0, tro = 0, tot = 0, nj = 0, jt = 0, parLigne = 0, hlpTot = 0, batTot = 0, batN = 0; let batMax = null; const TL = listOf(S.settings.trolleyLignes);
   for (const date of sortedDates()) {
     if (per === 'mois' && date.slice(0, 7) !== ym) continue;
     if (per === 'annee' && date.slice(0, 4) !== y) continue;
@@ -443,6 +443,13 @@ function viewStats() {
       for (const sg of p.segments) { if (sg.hlp) { dH += sg.fin - sg.debut; hlpTot += sg.fin - sg.debut; } else if (sg.ligne) { dA += sg.fin - sg.debut; if (TL.includes(sg.ligne)) dT += sg.fin - sg.debut; } }
       for (const sg of p.segments) if (sg.ligne && !sg.hlp) { const o = lig[sg.ligne] = lig[sg.ligne] || { min: 0, c: 0 }; o.min += sg.fin - sg.debut; o.c++; }
       const v = S.excl[date]?.['v' + pi]; if (v) veh[v] = (veh[v] || 0) + 1;
+      for (const g of battGroups(day, pi)) {
+        batTot += g.val; batN++;
+        if (!batMax || g.val > batMax.val) {
+          let k = p.battements[g.bis[0]].apres; while (k > 0 && p.segments[k].hlp) k--;
+          batMax = { val: g.val, lieu: g.lieu, ligne: p.segments[k]?.hlp ? null : p.segments[k]?.ligne, date };
+        }
+      }
     });
     if (done) { const k = dayKind(day, dT, dA); nj++; tot += dA + dH; if (k === 'T') { jt++; tro += dA + dH; } if (!/(\d{4})$/.test(String(day.id || '').trim()) || !/^[123]/.test(String(day.id).trim().slice(-4))) parLigne++; }
   }
@@ -457,6 +464,10 @@ function viewStats() {
     <div class="lines"><div class="l"><span>Trolleybus</span><span>${dur(tro)} · ${pctH}%</span></div><div class="l"><span>Bus</span><span>${dur(tot - tro)} · ${100 - pctH}%</span></div></div></div>`;
   const L = Object.entries(lig).sort((a, b) => b[1].min - a[1].min), max = L[0]?.[1].min || 1;
   html += `<div class="sec">LIGNES RÉALISÉES</div><div class="card">${L.map(([l, o], i) => `<div class="l" style="display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span style="width:22px;color:var(--muted);font-weight:700">${i + 1}</span>${chip(l)}<div style="flex:1;height:8px;border-radius:4px;background:#2A323D;overflow:hidden"><div style="width:${Math.round((o.min / max) * 100)}%;height:100%;background:var(--soft)"></div></div><span style="width:108px;text-align:right;font-size:14px"><b>${dur(o.min)}</b> · ${o.c} c.</span></div>`).join('')}${hlpTot ? `<div class="l" style="display:flex;align-items:center;gap:10px;padding:8px 14px"><span style="width:22px"></span>${chip(null)}<span style="flex:1;color:var(--muted);font-size:14px">sans voyageurs</span><span style="width:108px;text-align:right;font-size:14px"><b>${dur(hlpTot)}</b></span></div>` : ''}</div>`;
+  if (batN) {
+    const dm = batMax ? s2d(batMax.date) : null;
+    html += `<div class="sec">BATTEMENTS</div><div class="card lines"><div class="l"><span>Temps cumulé</span><span><b>${dur(batTot)}</b></span></div><div class="l"><span>Nombre · moyenne</span><span>${batN} · ${Math.round(batTot / batN)} min</span></div>${batMax ? `<div class="l" style="align-items:center"><span>Le plus long<br><small style="color:var(--muted)">${esc(batMax.lieu)} · ${JOURS[dm.getDay()]} ${dm.getDate()}.${dm.getMonth() + 1}</small></span><span style="display:flex;gap:8px;align-items:center">${batMax.ligne ? chip(batMax.ligne) : ''}<b>${batMax.val} min</b></span></div>` : ''}</div>`;
+  }
   const V = Object.entries(veh).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   html += `<div class="sec">VÉHICULES UTILISÉS · ${V.length}</div><div class="card lines">${V.map(([v, c], i) => `<div class="l"><span>${i + 1}. n° ${esc(v)}</span><span>${c} tranche${c > 1 ? 's' : ''}</span></div>`).join('') || '<div class="help" style="padding:12px 14px">Aucun numéro de véhicule noté. Ajoute-le dans chaque tranche de la Journée.</div>'}</div>`;
   return html;
