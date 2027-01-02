@@ -308,7 +308,7 @@ function viewJour() {
     <div class="big"><div class="t">${fmt(day.priseDebut)}</div><div class="sub">prise à ${esc(rel(day.pieces[0].lieuDebut))}<br>fin ${fmt(day.priseFin)} · ${dur(day.travail)} de travail</div></div>
     <div><div class="bar" aria-hidden="true">${bar}</div><div class="barlbl"><span>${fmt(day.priseDebut)}</span>${day.coupure ? `<span>coupure ${fmt(day.coupure.debut)}–${fmt(day.coupure.fin)}</span>` : ''}<span>${fmt(day.priseFin)}</span></div></div>
   </div></section>
-  <div class="daynav"><button class="btn ghost" data-act="prev" ${idx <= 0 ? 'disabled' : ''}>‹ Jour</button><button class="btn accent" data-act="import">+ Importer PDF</button><button class="btn ghost" data-act="next" ${idx >= dates.length - 1 ? 'disabled' : ''}>Jour ›</button></div>`;
+  <div class="daynav"><button class="btn ghost" data-act="prev" ${idx <= 0 ? 'disabled' : ''}>‹ Jour</button><button class="btn accent" data-act="import">+ Importer PDF</button>${day.pdf ? `<button class="btn ghost pdfbtn" data-act="pdfview" data-date="${day.date}" aria-label="Voir le PDF d'origine">PDF</button>` : ''}<button class="btn ghost" data-act="next" ${idx >= dates.length - 1 ? 'disabled' : ''}>Jour ›</button></div>`;
 
   const unknown = [];
   day.pieces.forEach((p) => {
@@ -391,12 +391,13 @@ function viewMois() {
   cal += '<div></div>'.repeat((first.getDay() + 6) % 7);
   for (let i = 1; i <= n; i++) {
     const ds = `${ym}-${String(i).padStart(2, '0')}`, d = S.days[ds];
-    const cls = [d ? 'w' : '', holiday(ds) ? 'f' : '', ds === today ? 'today' : ''].join(' ');
-    cal += `<button class="${cls}" ${d ? `data-act="open" data-date="${ds}"` : 'disabled'} aria-label="${i}${d ? ' : ' + fmt(d.priseDebut) : ''}${holiday(ds) ? ', férié' : ''}">${i}${d ? `<small>${fmt(d.priseDebut)}</small>` : ''}</button>`;
+    const rep = !d && (S.settings.repos || []).includes(ds);
+    const cls = [d ? (done(d) ? 'w ok' : 'w') : rep ? 'rp' : '', holiday(ds) ? 'f' : '', ds === today ? 'today' : ''].join(' ');
+    cal += `<button class="${cls}" ${d ? `data-act="open" data-date="${ds}"` : `data-act="repos" data-date="${ds}"`} aria-label="${i}${d ? ' : ' + fmt(d.priseDebut) + (done(d) ? ', effectuée' : '') : rep ? ', repos' : ', vide, toucher pour mettre en repos'}${holiday(ds) ? ', férié' : ''}">${i}${d ? `<small>${fmt(d.priseDebut)}</small>` : rep ? '<small>repos</small>' : ''}</button>`;
   }
   let html = `<div class="row" style="padding:20px 0 12px"><div class="h1">${monthTitle(ym)}</div><div style="display:flex;gap:8px"><button class="btn" data-act="mprev" aria-label="Mois précédent">‹</button><button class="btn" data-act="mnext" aria-label="Mois suivant">›</button></div></div>
   <div class="grid3"><div class="stat"><div class="k">JOURNÉES</div><div class="v">${days.length}</div></div><div class="stat"><div class="k">TRAVAIL</div><div class="v">${dur(pay.travail)}</div></div><div class="stat"><div class="k">20H–6H</div><div class="v">${dur(pay.nuit)}</div></div></div>
-  <div class="card"><div class="cal">${cal}</div></div>`;
+  <div class="card"><div class="cal">${cal}</div><div class="help" style="padding:0 14px 12px"><span style="color:#4ADE80">■</span> effectuée · <span style="color:var(--accent)">■</span> à venir · <span style="color:#60A5FA">■</span> repos. Touche un jour vide pour le mettre en repos, touche-le à nouveau pour l'enlever.</div></div>`;
   html += `<div class="sec">JOURNÉES</div><div class="card list">`;
   html += days.length ? days.map((d) => {
     const dt = s2d(d.date), hol = holiday(d.date);
@@ -571,18 +572,48 @@ function viewReglages() {
 
 // ---------- Import ----------
 let pdfjs = null;
-async function readPdf(file) {
+// PDF d'origine gardé sur ce téléphone (IndexedDB), pour l'aperçu
+const idb = () => new Promise((ok, ko) => { const r = indexedDB.open('mesHorairesPdf', 1); r.onupgradeneeded = () => r.result.createObjectStore('pdf'); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+async function pdfPut(id, buf) { const db = await idb(); await new Promise((ok, ko) => { const t = db.transaction('pdf', 'readwrite'); t.objectStore('pdf').put(buf, id); t.oncomplete = ok; t.onerror = () => ko(t.error); }); }
+async function pdfGet(id) { const db = await idb(); return new Promise((ok, ko) => { const r = db.transaction('pdf').objectStore('pdf').get(id); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); }); }
+async function loadPdfjs() {
   if (!pdfjs) {
     pdfjs = await import('./vendor/pdf.min.mjs');
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.mjs', import.meta.url).href;
   }
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  return pdfjs;
+}
+async function showPdf(date) {
+  const ref = S.days[date]?.pdf;
+  const buf = ref && await pdfGet(ref.id).catch(() => null);
+  if (!buf) { toast('PDF d\u2019origine pas disponible sur ce téléphone'); return; }
+  const ov = document.createElement('div');
+  ov.id = 'pdfov';
+  ov.innerHTML = `<div class="pdfbar"><b>PDF d'origine · page ${ref.page}</b><button class="btn" data-act="pdfclose" aria-label="Fermer">✕</button></div><div class="pdfbody"><div class="help" style="padding:20px">Chargement…</div></div>`;
+  document.body.append(ov);
+  const lib = await loadPdfjs(), doc = await lib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+  const body = ov.querySelector('.pdfbody'); body.innerHTML = '';
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i), w = Math.min(window.innerWidth, 900), v1 = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: (w / v1.width) * (window.devicePixelRatio || 1) * 1.5 });
+    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; c.style.width = '100%'; c.dataset.page = i;
+    body.append(c);
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    if (i === ref.page) c.scrollIntoView();
+  }
+}
+
+async function readPdf(file) {
+  await loadPdfjs();
+  const buf = await file.arrayBuffer(), id = `${file.name}-${file.size}-${file.lastModified}`;
+  await pdfPut(id, buf.slice(0)).catch(() => {});
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
   const pages = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const tc = await (await doc.getPage(i)).getTextContent();
     pages.push(tc.items.map((it) => ({ x: it.transform[4], y: it.transform[5], str: it.str })));
   }
-  return parseTimeCard(pages);
+  return parseTimeCard(pages).map((d) => ({ ...d, pdf: { id, page: d.page || 1 } }));
 }
 
 async function importPdfs(files) {
@@ -610,6 +641,8 @@ document.addEventListener('click', (e) => {
   if (!el || el.tagName === 'INPUT') return;
   const a = el.dataset.act, dates = sortedDates();
   if (a === 'import') $('#pdfInput').click();
+  if (a === 'pdfview') { showPdf(el.dataset.date).catch((err) => toast('Aperçu impossible : ' + err.message)); return; }
+  if (a === 'pdfclose') { $('#pdfov')?.remove(); return; }
   if (a === 'restore') $('#jsonInput').click();
   if (a === 'bg') $('#bgInput').click();
   if (a === 'depadd') { depotList().push({ code: '', debut: '', fin: '' }); touch('_meta'); save(); render(); }
@@ -643,6 +676,11 @@ document.addEventListener('click', (e) => {
   if (a === 'logout') signOut().then(render);
   if (a === 'bgdel') { localStorage.removeItem(BG_KEY); render(); }
   if (a === 'prev' || a === 'next') { const i = dates.indexOf(ui.sel) + (a === 'next' ? 1 : -1); if (dates[i]) ui.sel = dates[i]; render(); }
+  if (a === 'repos') {
+    const ds = el.dataset.date, r = new Set(S.settings.repos || []);
+    if (r.has(ds)) { r.delete(ds); toast('Repos retiré'); } else { r.add(ds); toast('Jour mis en repos'); }
+    S.settings.repos = [...r].sort(); touch('_meta'); save(); render(); return;
+  }
   if (a === 'statp') { ui.statP = el.dataset.k; render(); return; }
   if (a === 'penoff') {
     const date = el.dataset.date, id = el.dataset.id; S.excl[date] = S.excl[date] || {};

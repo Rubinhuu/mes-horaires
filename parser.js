@@ -38,7 +38,7 @@ export function parseTimeCard(pages) {
   let day = null;
   let notesMode = false;
 
-  for (const pageItems of pages) {
+  for (const [pageIdx, pageItems] of pages.entries()) {
     const rows = rowsOf(pageItems);
     // Le corps est en deux colonnes : on lit la gauche puis la droite.
     const left = [], right = [];
@@ -52,7 +52,7 @@ export function parseTimeCard(pages) {
       if (dateM) {
         day = {
           id: dateM[1], date: `${dateM[4]}-${dateM[3]}-${dateM[2]}`,
-          agent: '', matricule: '', type: '', pieces: [], notes: {}, messages: []
+          agent: '', matricule: '', type: '', pieces: [], notes: {}, messages: [], page: pageIdx + 1
         };
         days.push(day);
         inBody = false;
